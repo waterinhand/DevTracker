@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chrome Storage Test</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .test-section {
+            margin: 20px 0;
+            padding: 15px;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+        }
+        button {
+            padding: 8px 16px;
+            margin: 5px;
+            background: #007bff;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        button:hover {
+            background: #0056b3;
+        }
+        input {
+            padding: 8px;
+            width: 300px;
+            margin: 5px;
+        }
+        .result {
+            margin: 10px 0;
+            padding: 10px;
+            background: #f8f9fa;
+            border-radius: 4px;
+        }
+        .error {
+            background: #f8d7da;
+            color: #721c24;
+        }
+        .success {
+            background: #d4edda;
+            color: #155724;
+        }
+    </style>
+</head>
+<body>
+    <h1>GitHub 仓库存储功能测试</h1>
+    
+    <div class="test-section">
+        <h3>添加仓库测试</h3>
+        <input type="text" id="repoInput" placeholder="输入仓库 (如: owner/repo)">
+        <button onclick="testAddRepo()">添加仓库</button>
+        <div id="addResult" class="result"></div>
+    </div>
+
+    <div class="test-section">
+        <h3>存储状态</h3>
+        <button onclick="loadStorage()">加载存储数据</button>
+        <button onclick="clearStorage()">清空存储</button>
+        <div id="storageResult" class="result"></div>
+    </div>
+
+    <div class="test-section">
+        <h3>仓库列表</h3>
+        <div id="repoList"></div>
+    </div>
+
+    <script>
+        // 模拟 useRepositoryStorage 的核心功能
+        class RepositoryStorage {
+            constructor() {
+                this.presetRepos = [];
+                this.selectedRepos = [];
+            }
+
+            async saveToStorage() {
+                try {
+                    if (!chrome?.storage?.local) {
+                        throw new Error('Chrome storage API 不可用');
+                    }
+
+                    await chrome.storage.local.set({
+                        repositories: this.presetRepos,
+                        selectedRepositories: this.selectedRepos
+                    });
+                    
+                    return { success: true, message: '保存成功' };
+                } catch (error) {
+                    return { success: false, message: `保存失败: ${error.message}` };
+                }
+            }
+
+            async loadFromStorage() {
+                try {
+                    if (!chrome?.storage?.local) {
+                        throw new Error('Chrome storage API 不可用');
+                    }
+
+                    const result = await chrome.storage.local.get(['repositories', 'selectedRepositories']);
+                    
+                    this.presetRepos = result.repositories || [];
+                    this.selectedRepos = result.selectedRepositories || [];
+                    
+                    return { success: true, message: '加载成功' };
+                } catch (error) {
+                    return { success: false, message: `加载失败: ${error.message}` };
+                }
+            }
+
+            async addRepository(repoUrl) {
+                if (!repoUrl || !repoUrl.trim()) {
+                    return { success: false, message: '请输入仓库URL' };
+                }
+
+                let formattedUrl = this.formatRepoUrl(repoUrl.trim());
+                
+                if (!formattedUrl) {
+                    return { success: false, message: '无效的仓库格式' };
+                }
+
+                if (this.presetRepos.includes(formattedUrl)) {
+                    if (!this.selectedRepos.includes(formattedUrl)) {
+                        this.selectedRepos.push(formattedUrl);
+                        const saveResult = await this.saveToStorage();
+                        return { 
+                            success: saveResult.success, 
+                            message: saveResult.success ? `仓库 ${formattedUrl} 已选中` : saveResult.message 
+                        };
+                    }
+                    return { success: false, message: '仓库已存在' };
+                }
+
+                this.presetRepos.push(formattedUrl);
+                this.selectedRepos.push(formattedUrl);
+
+                const saveResult = await this.saveToStorage();
+                return { 
+                    success: saveResult.success, 
+                    message: saveResult.success ? `仓库 ${formattedUrl} 添加成功` : saveResult.message 
+                };
+            }
+
+            formatRepoUrl(url) {
+                if (url.includes('github.com/')) {
+                    const match = url.match(/github\.com\/([^\/]+)\/([^\/]+)(?:\/|\.git|$)/);
+                    if (match) {
+                        return `${match[1]}/${match[2].replace(/\.git$/, '')}`;
+                    }
+                    return null;
+                } else if (url.includes('/')) {
+                    const parts = url.split('/');
+                    if (parts.length === 2 && parts[0] && parts[1]) {
+                        return `${parts[0]}/${parts[1]}`;
+                    }
+                    return null;
+                }
+                return null;
+            }
+
+            async clearStorage() {
+                try {
+                    if (!chrome?.storage?.local) {
+                        throw new Error('Chrome storage API 不可用');
+                    }
+                    
+                    await chrome.storage.local.clear();
+                    this.presetRepos = [];
+                    this.selectedRepos = [];
+                    
+                    return { success: true, message: '存储已清空' };
+                } catch (error) {
+                    return { success: false, message: `清空失败: ${error.message}` };
+                }
+            }
+        }
+
+        const storage = new RepositoryStorage();
+
+        async function testAddRepo() {
+            const input = document.getElementById('repoInput');
+            const result = await storage.addRepository(input.value);
+            showResult('addResult', result.message, result.success);
+            
+            if (result.success) {
+                input.value = '';
+                updateRepoList();
+            }
+        }
+
+        async function loadStorage() {
+            const result = await storage.loadFromStorage();
+            showResult('storageResult', result.message, result.success);
+            updateRepoList();
+        }
+
+        async function clearStorage() {
+            const result = await storage.clearStorage();
+            showResult('storageResult', result.message, result.success);
+            updateRepoList();
+        }
+
+        function showResult(elementId, message, success) {
+            const element = document.getElementById(elementId);
+            element.textContent = message;
+            element.className = `result ${success ? 'success' : 'error'}`;
+        }
+
+        function updateRepoList() {
+            const listElement = document.getElementById('repoList');
+            const html = `
+                <h4>预设仓库 (${storage.presetRepos.length}):</h4>
+                <ul>${storage.presetRepos.map(repo => `<li>${repo}</li>`).join('')}</ul>
+                
+                <h4>选中仓库 (${storage.selectedRepos.length}):</h4>
+                <ul>${storage.selectedRepos.map(repo => `<li><strong>${repo}</strong></li>`).join('')}</ul>
+            `;
+            listElement.innerHTML = html;
+        }
+
+        // 初始化
+        window.onload = async function() {
+            if (!chrome?.storage?.local) {
+                showResult('storageResult', '警告: Chrome storage API 不可用，请在 Chrome 扩展环境中测试', false);
+                return;
+            }
+            
+            await loadStorage();
+        };
+    </script>
+</body>
+</html>

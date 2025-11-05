@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "DevTracker - Jira & GitHub Progress Tracker",
+  "short_name": "DevTracker",
+  "version": "2.0.1",
+  "description": "Track Jira issues and GitHub commits. Generate reports, visualize trends, and create activity summaries for your development team.",
+  "author": "DevTracker Team",
+  "permissions": [
+    "storage"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "icons": {
+    "16": "icon-16.png",
+    "32": "icon-32.png",
+    "48": "icon-48.png",
+    "128": "icon-128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "DevTracker - Track Jira & GitHub Progress",
+    "default_icon": {
+      "16": "icon-16.png",
+      "32": "icon-32.png",
+      "48": "icon-48.png",
+      "128": "icon-128.png"
+    }
+  },
+  "options_page": "options.html",
+  "background": {
+    "service_worker": "background.js"
+  }
+}

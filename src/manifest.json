@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "DevTracker",
+  "version": "2.0.1",
+  "description": "Track development progress and improve team collaboration efficiency",
+  "permissions": ["storage", "activeTab", "scripting"],
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"]
+    }
+  ]
+}

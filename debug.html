@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Debug Chrome Storage</title>
+</head>
+<body>
+    <h1>Debug Chrome Storage</h1>
+    <button id="clearStorage">清空存储</button>
+    <button id="showStorage">显示存储</button>
+    <pre id="output"></pre>
+
+    <script>
+        document.getElementById('clearStorage').addEventListener('click', () => {
+            chrome.storage.local.clear(() => {
+                document.getElementById('output').textContent = '存储已清空';
+            });
+        });
+
+        document.getElementById('showStorage').addEventListener('click', () => {
+            chrome.storage.local.get(null, (result) => {
+                document.getElementById('output').textContent = JSON.stringify(result, null, 2);
+            });
+        });
+    </script>
+</body>
+</html>
