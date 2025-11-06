@@ -8,6 +8,7 @@ export interface GitHubCommit {
     date: string
   }
   url: string
+  branch?: string // 提交所在的分支（通常是默认分支）
   relatedIssues?: MatchedIssue[]
 }
 

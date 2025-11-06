@@ -414,26 +414,21 @@ const onViewProgress = () => {
         const allConditionsSame = isSameTimeMode && isSameQuickDays && isSameCustomStart && isSameCustomEnd && isSameRepos;
         // 如果有数据且所有条件相同，直接切换显示
         if (hasData && allConditionsSame) {
-            // 恢复数据，确保类型安全
-            let safeTimeRange = result.developerReportData.timeRange;
-            if (safeTimeRange) {
-                safeTimeRange = {
-                    startDate: typeof safeTimeRange.startDate === 'string' ? new Date(safeTimeRange.startDate) : (safeTimeRange.startDate instanceof Date ? safeTimeRange.startDate : new Date()),
-                    endDate: typeof safeTimeRange.endDate === 'string' ? new Date(safeTimeRange.endDate) : (safeTimeRange.endDate instanceof Date ? safeTimeRange.endDate : new Date())
-                };
-            }
-            else {
-                safeTimeRange = { startDate: new Date(), endDate: new Date() };
-            }
+            // 恢复数据，但使用当前时间范围（而不是缓存中的旧时间范围）
+            const currentTimeRange = getDateRange();
             const safeReportData = {
                 ...result.developerReportData,
                 commits: Array.isArray(result.developerReportData?.commits) ? result.developerReportData.commits : Object.values(result.developerReportData.commits || {}),
                 jiraIssues: Array.isArray(result.developerReportData?.jiraIssues) ? result.developerReportData.jiraIssues : Object.values(result.developerReportData.jiraIssues || {}),
-                timeRange: safeTimeRange
+                timeRange: currentTimeRange // 使用当前计算的时间范围
             };
             reportData.value = safeReportData;
             commits.value = Array.isArray(result.developerCommits) ? result.developerCommits : Object.values(result.developerCommits || {});
             jiraIssues.value = Array.isArray(result.developerJiraIssues) ? result.developerJiraIssues : Object.values(result.developerJiraIssues || {});
+            // 更新缓存中的时间范围，确保下次读取时是最新的
+            chrome.storage.local.set({
+                developerReportData: safeReportData // 使用更新后的数据（包含新的 timeRange）
+            });
             showTechnicalPreview.value = true;
             showReleaseNotePreview.value = false;
             showTrendPreview.value = false;
@@ -461,6 +456,98 @@ const onViewProgress = () => {
         };
         generateProgress().then(finish).catch(() => { isGeneratingProgress.value = false; });
     });
+};
+// 强制刷新进度视图（从 TechnicalReportPreview 调用）
+const forceRefreshProgress = async () => {
+    // 检查配置是否完整
+    if (!githubConfig.value.token || !jiraConfig.value.domain || !jiraConfig.value.email || !jiraConfig.value.apiToken) {
+        setMessage(t('configIncomplete'), 'error');
+        return;
+    }
+    isGeneratingProgress.value = true;
+    try {
+        await generateProgress();
+        // 刷新成功后，切换视图并更新缓存
+        showTechnicalPreview.value = true;
+        showReleaseNotePreview.value = false;
+        showTrendPreview.value = false;
+        // 保存到 storage
+        chrome.storage.local.set({
+            developerReportData: reportData.value,
+            developerCommits: commits.value,
+            developerJiraIssues: jiraIssues.value,
+            developerCachedTimeMode: timeMode.value,
+            developerCachedQuickDays: quickDays.value,
+            developerCachedCustomStartDate: customStartDate.value,
+            developerCachedCustomEndDate: customEndDate.value,
+            developerSelectedRepos: [...selectedRepos.value]
+        });
+    }
+    catch (error) {
+        console.error('Force refresh progress failed:', error);
+        // 即使出错，如果有部分数据也保存缓存
+        if (reportData.value) {
+            chrome.storage.local.set({
+                developerReportData: reportData.value,
+                developerCommits: commits.value,
+                developerJiraIssues: jiraIssues.value,
+                developerCachedTimeMode: timeMode.value,
+                developerCachedQuickDays: quickDays.value,
+                developerCachedCustomStartDate: customStartDate.value,
+                developerCachedCustomEndDate: customEndDate.value,
+                developerSelectedRepos: [...selectedRepos.value]
+            });
+        }
+    }
+    finally {
+        isGeneratingProgress.value = false;
+    }
+};
+// 强制刷新趋势视图（从 TrendPreview 调用）
+const forceRefreshTrend = async () => {
+    // 检查配置是否完整
+    if (!githubConfig.value.token || !jiraConfig.value.domain || !jiraConfig.value.email || !jiraConfig.value.apiToken) {
+        setMessage(t('configIncomplete'), 'error');
+        return;
+    }
+    isGeneratingTrend.value = true;
+    try {
+        await generateProgress();
+        // 刷新成功后，切换视图并更新缓存
+        showTechnicalPreview.value = false;
+        showReleaseNotePreview.value = false;
+        showTrendPreview.value = true;
+        // 保存到 storage
+        chrome.storage.local.set({
+            developerReportData: reportData.value,
+            developerCommits: commits.value,
+            developerJiraIssues: jiraIssues.value,
+            developerCachedTimeMode: timeMode.value,
+            developerCachedQuickDays: quickDays.value,
+            developerCachedCustomStartDate: customStartDate.value,
+            developerCachedCustomEndDate: customEndDate.value,
+            developerSelectedRepos: [...selectedRepos.value]
+        });
+    }
+    catch (error) {
+        console.error('Force refresh trend failed:', error);
+        // 即使出错，如果有部分数据也保存缓存
+        if (reportData.value) {
+            chrome.storage.local.set({
+                developerReportData: reportData.value,
+                developerCommits: commits.value,
+                developerJiraIssues: jiraIssues.value,
+                developerCachedTimeMode: timeMode.value,
+                developerCachedQuickDays: quickDays.value,
+                developerCachedCustomStartDate: customStartDate.value,
+                developerCachedCustomEndDate: customEndDate.value,
+                developerSelectedRepos: [...selectedRepos.value]
+            });
+        }
+    }
+    finally {
+        isGeneratingTrend.value = false;
+    }
 };
 const onViewTrend = () => {
     updateLastSearchConditions();
@@ -504,26 +591,21 @@ const onViewTrend = () => {
         const allConditionsSame = isSameTimeMode && isSameQuickDays && isSameCustomStart && isSameCustomEnd && isSameRepos;
         // 如果有数据且所有条件相同，直接切换显示
         if (hasData && allConditionsSame) {
-            // 恢复数据，确保类型安全
-            let safeTimeRange = result.developerReportData.timeRange;
-            if (safeTimeRange) {
-                safeTimeRange = {
-                    startDate: typeof safeTimeRange.startDate === 'string' ? new Date(safeTimeRange.startDate) : (safeTimeRange.startDate instanceof Date ? safeTimeRange.startDate : new Date()),
-                    endDate: typeof safeTimeRange.endDate === 'string' ? new Date(safeTimeRange.endDate) : (safeTimeRange.endDate instanceof Date ? safeTimeRange.endDate : new Date())
-                };
-            }
-            else {
-                safeTimeRange = { startDate: new Date(), endDate: new Date() };
-            }
+            // 恢复数据，但使用当前时间范围（而不是缓存中的旧时间范围）
+            const currentTimeRange = getDateRange();
             const safeReportData = {
                 ...result.developerReportData,
                 commits: Array.isArray(result.developerReportData?.commits) ? result.developerReportData.commits : Object.values(result.developerReportData.commits || {}),
                 jiraIssues: Array.isArray(result.developerReportData?.jiraIssues) ? result.developerReportData.jiraIssues : Object.values(result.developerReportData.jiraIssues || {}),
-                timeRange: safeTimeRange
+                timeRange: currentTimeRange // 使用当前计算的时间范围
             };
             reportData.value = safeReportData;
             commits.value = Array.isArray(result.developerCommits) ? result.developerCommits : Object.values(result.developerCommits || {});
             jiraIssues.value = Array.isArray(result.developerJiraIssues) ? result.developerJiraIssues : Object.values(result.developerJiraIssues || {});
+            // 更新缓存中的时间范围，确保下次读取时是最新的
+            chrome.storage.local.set({
+                developerReportData: safeReportData // 使用更新后的数据（包含新的 timeRange）
+            });
             showTechnicalPreview.value = false;
             showReleaseNotePreview.value = false;
             showTrendPreview.value = true;
@@ -1122,9 +1204,9 @@ __VLS_asFunctionalElement(__VLS_elements.img)({
 (__VLS_ctx.t('popup.project') || 'Project');
 // @ts-ignore
 [t,];
-if (__VLS_ctx.isGenerating) {
+if (__VLS_ctx.isGenerating || __VLS_ctx.isGeneratingProgress || __VLS_ctx.isGeneratingTrend) {
     // @ts-ignore
-    [isGenerating,];
+    [isGenerating, isGeneratingProgress, isGeneratingTrend,];
     __VLS_asFunctionalElement(__VLS_elements.span, __VLS_elements.span)({
         ...{ class: "inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-blue-100 text-blue-800" },
     });
@@ -1335,7 +1417,7 @@ __VLS_asFunctionalElement(__VLS_elements.button, __VLS_elements.button)({
     ...{ class: "inline-flex items-center px-6 py-3 text-base font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-md transition-colors" },
 });
 // @ts-ignore
-[onViewProgress, isGeneratingProgress, selectedRepos,];
+[isGeneratingProgress, onViewProgress, selectedRepos,];
 if (__VLS_ctx.isGeneratingProgress) {
     // @ts-ignore
     [isGeneratingProgress,];
@@ -1381,7 +1463,7 @@ __VLS_asFunctionalElement(__VLS_elements.button, __VLS_elements.button)({
     ...{ class: "inline-flex items-center px-6 py-3 text-base font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-md transition-colors" },
 });
 // @ts-ignore
-[selectedRepos, onViewTrend, isGeneratingTrend,];
+[isGeneratingTrend, selectedRepos, onViewTrend,];
 if (__VLS_ctx.isGeneratingTrend) {
     // @ts-ignore
     [isGeneratingTrend,];
@@ -1474,37 +1556,55 @@ if (__VLS_ctx.reportData) {
         /** @type {[typeof TechnicalReportPreview, ]} */ ;
         // @ts-ignore
         const __VLS_4 = __VLS_asFunctionalComponent(TechnicalReportPreview, new TechnicalReportPreview({
+            ...{ 'onRefresh': {} },
             jiraIssues: (__VLS_ctx.reportData.jiraIssues),
             commits: (__VLS_ctx.reportData.commits),
             timeRange: (__VLS_ctx.reportData.timeRange),
             defaultExpanded: (true),
+            isRefreshing: (__VLS_ctx.isGeneratingProgress),
         }));
         const __VLS_5 = __VLS_4({
+            ...{ 'onRefresh': {} },
             jiraIssues: (__VLS_ctx.reportData.jiraIssues),
             commits: (__VLS_ctx.reportData.commits),
             timeRange: (__VLS_ctx.reportData.timeRange),
             defaultExpanded: (true),
+            isRefreshing: (__VLS_ctx.isGeneratingProgress),
         }, ...__VLS_functionalComponentArgsRest(__VLS_4));
+        let __VLS_7;
+        let __VLS_8;
+        const __VLS_9 = ({ refresh: {} },
+            { onRefresh: (__VLS_ctx.forceRefreshProgress) });
         // @ts-ignore
-        [reportData, reportData, reportData,];
+        [isGeneratingProgress, reportData, reportData, reportData, forceRefreshProgress,];
+        var __VLS_6;
     }
     if (__VLS_ctx.showTrendPreview) {
         // @ts-ignore
         [showTrendPreview,];
         /** @type {[typeof TrendPreview, ]} */ ;
         // @ts-ignore
-        const __VLS_8 = __VLS_asFunctionalComponent(TrendPreview, new TrendPreview({
+        const __VLS_11 = __VLS_asFunctionalComponent(TrendPreview, new TrendPreview({
+            ...{ 'onRefresh': {} },
             jiraIssues: (__VLS_ctx.reportData.jiraIssues),
             commits: (__VLS_ctx.reportData.commits),
             timeRange: (__VLS_ctx.reportData.timeRange),
+            isRefreshing: (__VLS_ctx.isGeneratingTrend),
         }));
-        const __VLS_9 = __VLS_8({
+        const __VLS_12 = __VLS_11({
+            ...{ 'onRefresh': {} },
             jiraIssues: (__VLS_ctx.reportData.jiraIssues),
             commits: (__VLS_ctx.reportData.commits),
             timeRange: (__VLS_ctx.reportData.timeRange),
-        }, ...__VLS_functionalComponentArgsRest(__VLS_8));
+            isRefreshing: (__VLS_ctx.isGeneratingTrend),
+        }, ...__VLS_functionalComponentArgsRest(__VLS_11));
+        let __VLS_14;
+        let __VLS_15;
+        const __VLS_16 = ({ refresh: {} },
+            { onRefresh: (__VLS_ctx.forceRefreshTrend) });
         // @ts-ignore
-        [reportData, reportData, reportData,];
+        [isGeneratingTrend, reportData, reportData, reportData, forceRefreshTrend,];
+        var __VLS_13;
     }
     __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
         ...{ class: "bg-white rounded-lg shadow-sm border border-gray-200 p-6" },
@@ -2575,6 +2675,8 @@ const __VLS_self = (await import('vue')).defineComponent({
         showTrendPreview: showTrendPreview,
         getCommitRepository: getCommitRepository,
         onViewProgress: onViewProgress,
+        forceRefreshProgress: forceRefreshProgress,
+        forceRefreshTrend: forceRefreshTrend,
         onViewTrend: onViewTrend,
         openJiraIssue: openJiraIssue,
         toggleSection: toggleSection,

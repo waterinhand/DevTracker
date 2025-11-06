@@ -1,11 +1,24 @@
 <template>
   <div class="font-sans text-gray-900 bg-white rounded-xl border border-blue-100">
     <!-- header -->
-    <div class="px-8 py-5 border-b border-blue-100 flex items-center">
-      <h3 class="text-xl font-bold text-gray-900 flex items-center gap-1 tracking-tight">
-        📊 {{ t('trendAnalysis') }}
-      </h3>
-      <div class="text-gray-500 ml-4" v-if="date">{{ date }}</div>
+    <div class="px-8 py-5 border-b border-blue-100 flex items-center justify-between">
+      <div class="flex items-center">
+        <h3 class="text-xl font-bold text-gray-900 flex items-center gap-1 tracking-tight">
+          📊 {{ t('trendAnalysis') }}
+        </h3>
+        <div class="text-gray-500 ml-4" v-if="date">{{ date }}</div>
+      </div>
+      <button 
+        @click="handleRefresh"
+        class="text-sm text-blue-600 hover:text-blue-800 flex items-center gap-1"
+        type="button"
+      >
+        <svg v-if="isRefreshing" class="animate-spin h-4 w-4" fill="none" viewBox="0 0 24 24">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+        </svg>
+        <span v-else>🔄</span>
+      </button>
     </div>
 
     <div class="px-8 py-6 space-y-8">
@@ -206,11 +219,31 @@ import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   jiraIssues: any[]
   commits: any[]
   timeRange?: { startDate: Date; endDate: Date }
+  onRefresh?: () => void
+  isRefreshing?: boolean
+}>(), {
+  isRefreshing: false
+})
+
+/* emits */
+const emit = defineEmits<{
+  refresh: []
 }>()
+
+/* refresh handler */
+function handleRefresh() {
+  console.log('[TrendPreview] 刷新按钮被点击')
+  // 触发 emit 事件让父组件处理刷新
+  emit('refresh')
+  // 如果有 onRefresh prop，也调用它（向后兼容）
+  if (props.onRefresh) {
+    props.onRefresh()
+  }
+}
 
 const date = computed(() => {
   if (!props.timeRange) return ''

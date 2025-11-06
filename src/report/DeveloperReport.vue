@@ -30,7 +30,7 @@ const canGenerate = computed(() => Array.isArray(selectedRepos.value) && selecte
               </button>
             </div>
             <!-- 生成状态 -->
-            <span v-if="isGenerating"
+            <span v-if="isGenerating || isGeneratingProgress || isGeneratingTrend"
               class="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-blue-100 text-blue-800">
               <svg class="animate-spin -ml-1 mr-2 h-4 w-4 text-blue-600" fill="none" viewBox="0 0 24 24">
                 <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
@@ -203,12 +203,21 @@ const canGenerate = computed(() => Array.isArray(selectedRepos.value) && selecte
           ]">
             {{ message }}
           </div>
-          <TechnicalReportPreview v-if="showTechnicalPreview" :jiraIssues="reportData.jiraIssues" :commits="reportData.commits"
-            :timeRange="reportData.timeRange" :default-expanded="true" />
+          <TechnicalReportPreview 
+            v-if="showTechnicalPreview" 
+            :jiraIssues="reportData.jiraIssues" 
+            :commits="reportData.commits"
+            :timeRange="reportData.timeRange" 
+            :default-expanded="true"
+            :isRefreshing="isGeneratingProgress"
+            @refresh="forceRefreshProgress"
+          />
           <TrendPreview v-if="showTrendPreview"
             :jiraIssues="reportData.jiraIssues"
             :commits="reportData.commits"
             :timeRange="reportData.timeRange"
+            :isRefreshing="isGeneratingTrend"
+            @refresh="forceRefreshTrend"
           />
           <!-- AI Summary Preview - 等 LLM 集成完成后取消注释 -->
           <!-- <div v-if="showAISummaryPreview" class="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
@@ -1002,25 +1011,23 @@ const onViewProgress = () => {
     const allConditionsSame = isSameTimeMode && isSameQuickDays && isSameCustomStart && isSameCustomEnd && isSameRepos
     // 如果有数据且所有条件相同，直接切换显示
     if (hasData && allConditionsSame) {
-      // 恢复数据，确保类型安全
-      let safeTimeRange = result.developerReportData.timeRange
-      if (safeTimeRange) {
-        safeTimeRange = {
-          startDate: typeof safeTimeRange.startDate === 'string' ? new Date(safeTimeRange.startDate) : (safeTimeRange.startDate instanceof Date ? safeTimeRange.startDate : new Date()),
-          endDate: typeof safeTimeRange.endDate === 'string' ? new Date(safeTimeRange.endDate) : (safeTimeRange.endDate instanceof Date ? safeTimeRange.endDate : new Date())
-        }
-      } else {
-        safeTimeRange = { startDate: new Date(), endDate: new Date() }
-      }
+      // 恢复数据，但使用当前时间范围（而不是缓存中的旧时间范围）
+      const currentTimeRange = getDateRange()
       const safeReportData = {
         ...result.developerReportData,
         commits: Array.isArray(result.developerReportData?.commits) ? result.developerReportData.commits : Object.values(result.developerReportData.commits || {}),
         jiraIssues: Array.isArray(result.developerReportData?.jiraIssues) ? result.developerReportData.jiraIssues : Object.values(result.developerReportData.jiraIssues || {}),
-        timeRange: safeTimeRange
+        timeRange: currentTimeRange  // 使用当前计算的时间范围
       }
       reportData.value = safeReportData
       commits.value = Array.isArray(result.developerCommits) ? result.developerCommits : Object.values(result.developerCommits || {})
       jiraIssues.value = Array.isArray(result.developerJiraIssues) ? result.developerJiraIssues : Object.values(result.developerJiraIssues || {})
+      
+      // 更新缓存中的时间范围，确保下次读取时是最新的
+      chrome.storage.local.set({
+        developerReportData: safeReportData  // 使用更新后的数据（包含新的 timeRange）
+      })
+      
       showTechnicalPreview.value = true
       showReleaseNotePreview.value = false
       showTrendPreview.value = false
@@ -1048,6 +1055,104 @@ const onViewProgress = () => {
     }
     generateProgress().then(finish).catch(() => { isGeneratingProgress.value = false })
   })
+}
+
+// 强制刷新进度视图（从 TechnicalReportPreview 调用）
+const forceRefreshProgress = async () => {
+  // 检查配置是否完整
+  if (!githubConfig.value.token || !jiraConfig.value.domain || !jiraConfig.value.email || !jiraConfig.value.apiToken) {
+    setMessage(t('configIncomplete'), 'error')
+    return
+  }
+  
+  isGeneratingProgress.value = true
+  
+  try {
+    await generateProgress()
+    
+    // 刷新成功后，切换视图并更新缓存
+    showTechnicalPreview.value = true
+    showReleaseNotePreview.value = false
+    showTrendPreview.value = false
+    
+    // 保存到 storage
+    chrome.storage.local.set({
+      developerReportData: reportData.value,
+      developerCommits: commits.value,
+      developerJiraIssues: jiraIssues.value,
+      developerCachedTimeMode: timeMode.value,
+      developerCachedQuickDays: quickDays.value,
+      developerCachedCustomStartDate: customStartDate.value,
+      developerCachedCustomEndDate: customEndDate.value,
+      developerSelectedRepos: [...selectedRepos.value]
+    })
+  } catch (error) {
+    console.error('Force refresh progress failed:', error)
+    // 即使出错，如果有部分数据也保存缓存
+    if (reportData.value) {
+      chrome.storage.local.set({
+        developerReportData: reportData.value,
+        developerCommits: commits.value,
+        developerJiraIssues: jiraIssues.value,
+        developerCachedTimeMode: timeMode.value,
+        developerCachedQuickDays: quickDays.value,
+        developerCachedCustomStartDate: customStartDate.value,
+        developerCachedCustomEndDate: customEndDate.value,
+        developerSelectedRepos: [...selectedRepos.value]
+      })
+    }
+  } finally {
+    isGeneratingProgress.value = false
+  }
+}
+
+// 强制刷新趋势视图（从 TrendPreview 调用）
+const forceRefreshTrend = async () => {
+  // 检查配置是否完整
+  if (!githubConfig.value.token || !jiraConfig.value.domain || !jiraConfig.value.email || !jiraConfig.value.apiToken) {
+    setMessage(t('configIncomplete'), 'error')
+    return
+  }
+  
+  isGeneratingTrend.value = true
+  
+  try {
+    await generateProgress()
+    
+    // 刷新成功后，切换视图并更新缓存
+    showTechnicalPreview.value = false
+    showReleaseNotePreview.value = false
+    showTrendPreview.value = true
+    
+    // 保存到 storage
+    chrome.storage.local.set({
+      developerReportData: reportData.value,
+      developerCommits: commits.value,
+      developerJiraIssues: jiraIssues.value,
+      developerCachedTimeMode: timeMode.value,
+      developerCachedQuickDays: quickDays.value,
+      developerCachedCustomStartDate: customStartDate.value,
+      developerCachedCustomEndDate: customEndDate.value,
+      developerSelectedRepos: [...selectedRepos.value]
+    })
+  } catch (error) {
+    console.error('Force refresh trend failed:', error)
+    // 即使出错，如果有部分数据也保存缓存
+    if (reportData.value) {
+      chrome.storage.local.set({
+        developerReportData: reportData.value,
+        developerCommits: commits.value,
+        developerJiraIssues: jiraIssues.value,
+        developerCachedTimeMode: timeMode.value,
+        developerCachedQuickDays: quickDays.value,
+        developerCachedCustomStartDate: customStartDate.value,
+        developerCachedCustomEndDate: customEndDate.value,
+        developerSelectedRepos: [...selectedRepos.value]
+      })
+    }
+  } finally {
+    isGeneratingTrend.value = false
+  }
 }
 
 const onViewTrend = () => {
@@ -1091,25 +1196,23 @@ const onViewTrend = () => {
     const allConditionsSame = isSameTimeMode && isSameQuickDays && isSameCustomStart && isSameCustomEnd && isSameRepos
     // 如果有数据且所有条件相同，直接切换显示
     if (hasData && allConditionsSame) {
-      // 恢复数据，确保类型安全
-      let safeTimeRange = result.developerReportData.timeRange
-      if (safeTimeRange) {
-        safeTimeRange = {
-          startDate: typeof safeTimeRange.startDate === 'string' ? new Date(safeTimeRange.startDate) : (safeTimeRange.startDate instanceof Date ? safeTimeRange.startDate : new Date()),
-          endDate: typeof safeTimeRange.endDate === 'string' ? new Date(safeTimeRange.endDate) : (safeTimeRange.endDate instanceof Date ? safeTimeRange.endDate : new Date())
-        }
-      } else {
-        safeTimeRange = { startDate: new Date(), endDate: new Date() }
-      }
+      // 恢复数据，但使用当前时间范围（而不是缓存中的旧时间范围）
+      const currentTimeRange = getDateRange()
       const safeReportData = {
         ...result.developerReportData,
         commits: Array.isArray(result.developerReportData?.commits) ? result.developerReportData.commits : Object.values(result.developerReportData.commits || {}),
         jiraIssues: Array.isArray(result.developerReportData?.jiraIssues) ? result.developerReportData.jiraIssues : Object.values(result.developerReportData.jiraIssues || {}),
-        timeRange: safeTimeRange
+        timeRange: currentTimeRange  // 使用当前计算的时间范围
       }
       reportData.value = safeReportData
       commits.value = Array.isArray(result.developerCommits) ? result.developerCommits : Object.values(result.developerCommits || {})
       jiraIssues.value = Array.isArray(result.developerJiraIssues) ? result.developerJiraIssues : Object.values(result.developerJiraIssues || {})
+      
+      // 更新缓存中的时间范围，确保下次读取时是最新的
+      chrome.storage.local.set({
+        developerReportData: safeReportData  // 使用更新后的数据（包含新的 timeRange）
+      })
+      
       showTechnicalPreview.value = false
       showReleaseNotePreview.value = false
       showTrendPreview.value = true

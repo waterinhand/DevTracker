@@ -1,7 +1,8 @@
 <template>
   <div class="font-sans text-gray-900 bg-white rounded-xl border border-blue-100">
     <!-- header -->
-  <div class="px-8 py-5 border-b border-blue-100 flex items-center">
+  <div class="px-8 py-5 border-b border-blue-100 flex items-center justify-between">
+    <div class="flex items-center">
       <h3 class="text-xl font-bold text-gray-900 flex items-center gap-1 tracking-tight">
         {{$t('trackerView')}}
       </h3>
@@ -12,6 +13,18 @@
         📋 {{$t('copyCurrentView')}}
       </button>
     </div>
+    <button 
+      @click="handleRefresh"
+      class="text-sm text-blue-600 hover:text-blue-800 flex items-center gap-1"
+      type="button"
+    >
+      <svg v-if="isRefreshing" class="animate-spin h-4 w-4" fill="none" viewBox="0 0 24 24">
+        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
+        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+      </svg>
+      <span v-else>🔄</span>
+    </button>
+  </div>
 
   <div class="px-8 py-6">
       <!-- Tabs -->
@@ -162,10 +175,19 @@ interface Commit {
 }
 
 /* props */
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   jiraIssues: JiraIssue[]
   commits: Commit[]
   timeRange?: { startDate: Date; endDate: Date }
+  onRefresh?: () => void
+  isRefreshing?: boolean
+}>(), {
+  isRefreshing: false
+})
+
+/* emits */
+const emit = defineEmits<{
+  refresh: []
 }>()
 
 const { githubConfig, loadGitHubConfig } = useGitHub()
@@ -471,6 +493,20 @@ function copyCurrentReport() {
     console.error(t('copyFailed'), err)
     showCenteredToast(t('copyFailed'))
   })
+}
+
+/* refresh handler */
+function handleRefresh() {
+  console.log('[TechnicalReportPreview] 刷新按钮被点击')
+  // 触发 emit 事件让父组件处理刷新
+  emit('refresh')
+  // 如果有 onRefresh prop，也调用它（向后兼容）
+  if (props.onRefresh) {
+    props.onRefresh()
+  } else {
+    // 如果没有传 onRefresh，尝试触发浏览器事件通知父组件
+    console.warn('[TechnicalReportPreview] 没有提供 onRefresh 回调，请在父组件中监听 @refresh 事件')
+  }
 }
 </script>
 

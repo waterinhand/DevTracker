@@ -6,15 +6,71 @@ const props = defineProps();
 const copySuccess = ref(false);
 // 使用 useJira composable 获取 Jira 配置
 const { jiraConfig } = useJira();
+// 检测项目中实际使用的主分支
+const detectedMainBranches = computed(() => {
+    const branches = new Set();
+    props.commits.forEach(commit => {
+        if (commit.branch === 'master')
+            branches.add('master');
+        if (commit.branch === 'main')
+            branches.add('main');
+    });
+    return Array.from(branches);
+});
+// 获取主分支的显示名称
+const getMainBranchName = () => {
+    const branches = detectedMainBranches.value;
+    if (branches.length === 0)
+        return 'master'; // 默认
+    if (branches.length === 1)
+        return branches[0];
+    // 如果两个分支都有，优先显示 main（更现代的命名）
+    return branches.includes('main') ? 'main' : 'master';
+};
 // 为每个 issue 添加合并状态信息
 const enrichedIssues = computed(() => {
     return props.jiraIssues.map(issue => {
         // 找到与此 issue 相关的所有 commits
         const relatedCommits = props.commits.filter(commit => commit.relatedIssues?.some(ri => ri.key === issue.key));
-        // 区分已合并和未合并的 commits
-        // 注意：这里假设 commit 对象有 isMerged 字段，实际使用时需要从 GitHub API 获取
-        const mergedCommits = relatedCommits.filter(c => c.isMerged !== false);
-        const unmergedCommits = relatedCommits.filter(c => c.isMerged === false);
+        // 判断 commit 是否已合并到 master/main，并记录合并到的分支
+        const isCommitMerged = (commit) => {
+            // 检查 branch 字段
+            if (commit.branch && (commit.branch === 'master' || commit.branch === 'main')) {
+                return { merged: true, branch: commit.branch };
+            }
+            // 检查 isMerged 字段（如果有的话）
+            if (commit.isMerged === true) {
+                return { merged: true, branch: commit.branch };
+            }
+            // 检查 commit message 是否包含 merge 到 master/main 的信息
+            if (commit.message && /merge/i.test(commit.message)) {
+                if (/\bmaster\b/i.test(commit.message)) {
+                    return { merged: true, branch: 'master' };
+                }
+                if (/\bmain\b/i.test(commit.message)) {
+                    return { merged: true, branch: 'main' };
+                }
+            }
+            return { merged: false };
+        };
+        // 区分已合并和未合并的 commits，并记录合并到的分支
+        const mergedCommitsWithBranch = relatedCommits.map(c => ({
+            commit: c,
+            mergeInfo: isCommitMerged(c)
+        }));
+        const mergedCommits = mergedCommitsWithBranch
+            .filter(item => item.mergeInfo.merged)
+            .map(item => item.commit);
+        const unmergedCommits = mergedCommitsWithBranch
+            .filter(item => !item.mergeInfo.merged)
+            .map(item => item.commit);
+        // 统计合并到的分支
+        const mergedBranches = new Set();
+        mergedCommitsWithBranch.forEach(item => {
+            if (item.mergeInfo.merged && item.mergeInfo.branch) {
+                mergedBranches.add(item.mergeInfo.branch);
+            }
+        });
         // 确定合并状态
         let mergeStatus;
         if (relatedCommits.length === 0) {
@@ -38,7 +94,8 @@ const enrichedIssues = computed(() => {
             relatedCommits,
             mergedCommits,
             unmergedCommits,
-            mergeStatus
+            mergeStatus,
+            mergedBranches: Array.from(mergedBranches)
         };
     });
 });
@@ -48,6 +105,15 @@ const partialMergedIssuesCount = computed(() => enrichedIssues.value.filter(i =>
 const notMergedIssuesCount = computed(() => enrichedIssues.value.filter(i => i.mergeStatus === 'not-merged').length);
 const noCommitsIssuesCount = computed(() => enrichedIssues.value.filter(i => i.mergeStatus === 'no-commits').length);
 const hasRisks = computed(() => partialMergedIssuesCount.value + notMergedIssuesCount.value + noCommitsIssuesCount.value > 0);
+// 动态的卡片标题
+const mergedCardTitle = computed(() => {
+    const mainBranch = getMainBranchName();
+    return `Merged to ${mainBranch}`;
+});
+const notMergedCardTitle = computed(() => {
+    const mainBranch = getMainBranchName();
+    return `Not fully merged to ${mainBranch}`;
+});
 // Jira 搜索 URL（用 issue keys 构建搜索链接）
 const jiraSearchUrl = computed(() => {
     if (props.jiraIssues.length === 0)
@@ -147,6 +213,27 @@ const getMergeStatusText = (status) => {
 const getJiraIssueUrl = (key) => {
     const domain = jiraConfig.value.domain || 'your-domain.atlassian.net';
     return `https://${domain}/browse/${key}`;
+};
+// 获取已合并文本（根据实际分支动态显示）
+const getMergedText = (issue) => {
+    const branches = issue.mergedBranches || [];
+    if (branches.length === 0) {
+        // 没有明确的分支信息，使用默认文本
+        return t('mergedToMasterWithCount');
+    }
+    else if (branches.length === 1) {
+        // 只合并到一个分支
+        return `✓ Merged to ${branches[0]} (${issue.mergedCommits.length})`;
+    }
+    else {
+        // 合并到多个分支
+        return `✓ Merged to ${branches.join(' & ')} (${issue.mergedCommits.length})`;
+    }
+};
+// 获取未合并文本（根据实际分支动态显示）
+const getNotMergedText = (issue) => {
+    const mainBranch = getMainBranchName();
+    return `⚠ Not merged to ${mainBranch}`;
 };
 // 获取某个 issue 经手的工程师列表（去重并优先显示完整名字）
 const getIssueContributors = (issue) => {
@@ -372,9 +459,9 @@ __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
 __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
     ...{ class: "text-sm text-gray-600" },
 });
-(__VLS_ctx.$t('mergedToMasterFull'));
+(__VLS_ctx.mergedCardTitle);
 // @ts-ignore
-[$t,];
+[mergedCardTitle,];
 __VLS_asFunctionalElement(__VLS_elements.a, __VLS_elements.a)({
     href: (__VLS_ctx.notFullyMergedIssuesSearchUrl),
     target: "_blank",
@@ -391,9 +478,9 @@ __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
 __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
     ...{ class: "text-sm text-gray-600" },
 });
-(__VLS_ctx.$t('notFullyMergedToMaster'));
+(__VLS_ctx.notMergedCardTitle);
 // @ts-ignore
-[$t,];
+[notMergedCardTitle,];
 if (__VLS_ctx.hasRisks) {
     // @ts-ignore
     [hasRisks,];
@@ -484,10 +571,9 @@ for (const [issue] of __VLS_getVForSourceType((__VLS_ctx.enrichedIssues))) {
         __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
             ...{ class: "text-xs font-semibold text-green-600 mb-1" },
         });
-        (__VLS_ctx.$t('mergedToMasterWithCount'));
-        (issue.mergedCommits.length);
+        (__VLS_ctx.getMergedText(issue));
         // @ts-ignore
-        [$t,];
+        [getMergedText,];
         __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
             ...{ class: "space-y-1" },
         });
@@ -557,10 +643,10 @@ for (const [issue] of __VLS_getVForSourceType((__VLS_ctx.enrichedIssues))) {
         __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
             ...{ class: "text-xs font-semibold text-orange-600 mb-1" },
         });
-        (__VLS_ctx.$t('notMergedToMasterWithCount'));
+        (__VLS_ctx.getNotMergedText(issue));
         (issue.unmergedCommits.length);
         // @ts-ignore
-        [$t,];
+        [getNotMergedText,];
         __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
             ...{ class: "space-y-1" },
         });
@@ -1053,12 +1139,16 @@ const __VLS_self = (await import('vue')).defineComponent({
         notMergedIssuesCount: notMergedIssuesCount,
         noCommitsIssuesCount: noCommitsIssuesCount,
         hasRisks: hasRisks,
+        mergedCardTitle: mergedCardTitle,
+        notMergedCardTitle: notMergedCardTitle,
         jiraSearchUrl: jiraSearchUrl,
         mergedIssuesSearchUrl: mergedIssuesSearchUrl,
         notFullyMergedIssuesSearchUrl: notFullyMergedIssuesSearchUrl,
         getMergeStatusBadgeClass: getMergeStatusBadgeClass,
         getMergeStatusText: getMergeStatusText,
         getJiraIssueUrl: getJiraIssueUrl,
+        getMergedText: getMergedText,
+        getNotMergedText: getNotMergedText,
         getIssueContributors: getIssueContributors,
         toggleIssueCommits: toggleIssueCommits,
         isIssueExpanded: isIssueExpanded,

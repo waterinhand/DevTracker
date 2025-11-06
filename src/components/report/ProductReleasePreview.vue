@@ -37,11 +37,11 @@
         </a>
         <a :href="mergedIssuesSearchUrl" target="_blank" class="bg-green-50 rounded-lg p-4 hover:bg-green-100 transition-colors cursor-pointer">
           <div class="text-2xl font-bold text-green-600">{{ mergedIssuesCount }}</div>
-          <div class="text-sm text-gray-600">{{ $t('mergedToMasterFull') }}</div>
+          <div class="text-sm text-gray-600">{{ mergedCardTitle }}</div>
         </a>
         <a :href="notFullyMergedIssuesSearchUrl" target="_blank" class="bg-yellow-50 rounded-lg p-4 hover:bg-yellow-100 transition-colors cursor-pointer">
           <div class="text-2xl font-bold text-yellow-600">{{ partialMergedIssuesCount + notMergedIssuesCount + noCommitsIssuesCount }}</div>
-          <div class="text-sm text-gray-600">{{ $t('notFullyMergedToMaster') }}</div>
+          <div class="text-sm text-gray-600">{{ notMergedCardTitle }}</div>
         </a>
       </div>
 
@@ -89,10 +89,10 @@
           <div class="mt-3">
             <!-- Commits 摘要（始终显示前3个） -->
             <div class="space-y-2">
-              <!-- 已合并到 master 的 commits -->
+              <!-- 已合并到 master/main 的 commits -->
               <div v-if="issue.mergedCommits.length > 0">
                 <div class="text-xs font-semibold text-green-600 mb-1">
-                  ✓ {{ $t('mergedToMasterWithCount') }} ({{ issue.mergedCommits.length }})
+                  {{ getMergedText(issue) }}
                 </div>
                 <div class="space-y-1">
                   <div v-for="commit in issue.mergedCommits.slice(0, 3)" :key="commit.sha"
@@ -125,7 +125,7 @@
               <!-- 未合并的 commits (在分支中) -->
               <div v-if="issue.unmergedCommits.length > 0">
                 <div class="text-xs font-semibold text-orange-600 mb-1">
-                  ⚠ {{ $t('notMergedToMasterWithCount') }} ({{ issue.unmergedCommits.length }})
+                  {{ getNotMergedText(issue) }} ({{ issue.unmergedCommits.length }})
                 </div>
                 <div class="space-y-1">
                   <div v-for="commit in issue.unmergedCommits.slice(0, 3)" :key="commit.sha"
@@ -284,6 +284,25 @@ const copySuccess = ref(false)
 // 使用 useJira composable 获取 Jira 配置
 const { jiraConfig } = useJira()
 
+// 检测项目中实际使用的主分支
+const detectedMainBranches = computed(() => {
+  const branches = new Set<string>()
+  props.commits.forEach(commit => {
+    if (commit.branch === 'master') branches.add('master')
+    if (commit.branch === 'main') branches.add('main')
+  })
+  return Array.from(branches)
+})
+
+// 获取主分支的显示名称
+const getMainBranchName = () => {
+  const branches = detectedMainBranches.value
+  if (branches.length === 0) return 'master' // 默认
+  if (branches.length === 1) return branches[0]
+  // 如果两个分支都有，优先显示 main（更现代的命名）
+  return branches.includes('main') ? 'main' : 'master'
+}
+
 // 为每个 issue 添加合并状态信息
 const enrichedIssues = computed(() => {
   return props.jiraIssues.map(issue => {
@@ -292,10 +311,49 @@ const enrichedIssues = computed(() => {
       commit.relatedIssues?.some(ri => ri.key === issue.key)
     )
 
-    // 区分已合并和未合并的 commits
-    // 注意：这里假设 commit 对象有 isMerged 字段，实际使用时需要从 GitHub API 获取
-    const mergedCommits = relatedCommits.filter(c => c.isMerged !== false)
-    const unmergedCommits = relatedCommits.filter(c => c.isMerged === false)
+    // 判断 commit 是否已合并到 master/main，并记录合并到的分支
+    const isCommitMerged = (commit: GitHubCommit): { merged: boolean; branch?: string } => {
+      // 检查 branch 字段
+      if (commit.branch && (commit.branch === 'master' || commit.branch === 'main')) {
+        return { merged: true, branch: commit.branch }
+      }
+      // 检查 isMerged 字段（如果有的话）
+      if (commit.isMerged === true) {
+        return { merged: true, branch: commit.branch }
+      }
+      // 检查 commit message 是否包含 merge 到 master/main 的信息
+      if (commit.message && /merge/i.test(commit.message)) {
+        if (/\bmaster\b/i.test(commit.message)) {
+          return { merged: true, branch: 'master' }
+        }
+        if (/\bmain\b/i.test(commit.message)) {
+          return { merged: true, branch: 'main' }
+        }
+      }
+      return { merged: false }
+    }
+
+    // 区分已合并和未合并的 commits，并记录合并到的分支
+    const mergedCommitsWithBranch = relatedCommits.map(c => ({
+      commit: c,
+      mergeInfo: isCommitMerged(c)
+    }))
+    
+    const mergedCommits = mergedCommitsWithBranch
+      .filter(item => item.mergeInfo.merged)
+      .map(item => item.commit)
+    
+    const unmergedCommits = mergedCommitsWithBranch
+      .filter(item => !item.mergeInfo.merged)
+      .map(item => item.commit)
+    
+    // 统计合并到的分支
+    const mergedBranches = new Set<string>()
+    mergedCommitsWithBranch.forEach(item => {
+      if (item.mergeInfo.merged && item.mergeInfo.branch) {
+        mergedBranches.add(item.mergeInfo.branch)
+      }
+    })
 
     // 确定合并状态
     let mergeStatus: 'merged' | 'partial' | 'not-merged' | 'no-commits'
@@ -318,7 +376,8 @@ const enrichedIssues = computed(() => {
       relatedCommits,
       mergedCommits,
       unmergedCommits,
-      mergeStatus
+      mergeStatus,
+      mergedBranches: Array.from(mergedBranches)
     }
   })
 })
@@ -343,6 +402,17 @@ const noCommitsIssuesCount = computed(() =>
 const hasRisks = computed(() => 
   partialMergedIssuesCount.value + notMergedIssuesCount.value + noCommitsIssuesCount.value > 0
 )
+
+// 动态的卡片标题
+const mergedCardTitle = computed(() => {
+  const mainBranch = getMainBranchName()
+  return `Merged to ${mainBranch}`
+})
+
+const notMergedCardTitle = computed(() => {
+  const mainBranch = getMainBranchName()
+  return `Not fully merged to ${mainBranch}`
+})
 
 // Jira 搜索 URL（用 issue keys 构建搜索链接）
 const jiraSearchUrl = computed(() => {
@@ -461,6 +531,27 @@ const getMergeStatusText = (status: string) => {
 const getJiraIssueUrl = (key: string) => {
   const domain = jiraConfig.value.domain || 'your-domain.atlassian.net'
   return `https://${domain}/browse/${key}`
+}
+
+// 获取已合并文本（根据实际分支动态显示）
+const getMergedText = (issue: any) => {
+  const branches = issue.mergedBranches || []
+  if (branches.length === 0) {
+    // 没有明确的分支信息，使用默认文本
+    return t('mergedToMasterWithCount')
+  } else if (branches.length === 1) {
+    // 只合并到一个分支
+    return `✓ Merged to ${branches[0]} (${issue.mergedCommits.length})`
+  } else {
+    // 合并到多个分支
+    return `✓ Merged to ${branches.join(' & ')} (${issue.mergedCommits.length})`
+  }
+}
+
+// 获取未合并文本（根据实际分支动态显示）
+const getNotMergedText = (issue: any) => {
+  const mainBranch = getMainBranchName()
+  return `⚠ Not merged to ${mainBranch}`
 }
 
 // 获取某个 issue 经手的工程师列表（去重并优先显示完整名字）

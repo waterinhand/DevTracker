@@ -131,6 +131,34 @@ export function useGitHub() {
             isTestingGitHub.value = false;
         }
     };
+    // 获取仓库默认分支
+    const getDefaultBranch = async (owner, repo) => {
+        try {
+            const config = githubConfig.value;
+            const targetOwner = owner || config.owner;
+            const targetRepo = repo || config.repo;
+            if (!config.token || !targetOwner || !targetRepo) {
+                return 'main'; // 默认返回 main
+            }
+            const response = await fetch(`https://api.github.com/repos/${targetOwner}/${targetRepo}`, {
+                method: 'GET',
+                headers: {
+                    'Authorization': `token ${config.token}`,
+                    'Accept': 'application/vnd.github.v3+json'
+                }
+            });
+            if (!response.ok) {
+                console.warn(`获取仓库信息失败: ${response.status}`);
+                return 'main';
+            }
+            const repoData = await response.json();
+            return repoData.default_branch || 'main';
+        }
+        catch (error) {
+            console.error('获取默认分支失败:', error);
+            return 'main';
+        }
+    };
     // 获取提交记录
     const fetchCommits = async (since, until, owner, repo) => {
         try {
@@ -140,6 +168,8 @@ export function useGitHub() {
             if (!config.token || !targetOwner || !targetRepo) {
                 return [];
             }
+            // 获取默认分支名称
+            const defaultBranch = await getDefaultBranch(targetOwner, targetRepo);
             let url = `https://api.github.com/repos/${targetOwner}/${targetRepo}/commits?per_page=100`;
             if (since) {
                 url += `&since=${since.toISOString()}`;
@@ -166,7 +196,8 @@ export function useGitHub() {
                     email: commit.commit.author.email,
                     date: commit.commit.author.date
                 },
-                url: commit.html_url
+                url: commit.html_url,
+                branch: defaultBranch // 添加默认分支信息
             }));
             // 不要覆盖全局的 commits.value，让调用方处理合并
             // commits.value = fetchedCommits
@@ -184,6 +215,8 @@ export function useGitHub() {
             if (!config.token || !config.owner || !config.repo) {
                 return [];
             }
+            // 获取默认分支名称
+            const defaultBranch = await getDefaultBranch();
             const response = await fetch(`https://api.github.com/repos/${config.owner}/${config.repo}/compare/${fromTag}...${toTag}`, {
                 method: 'GET',
                 headers: {
@@ -203,7 +236,8 @@ export function useGitHub() {
                     email: commit.commit.author.email,
                     date: commit.commit.author.date
                 },
-                url: commit.html_url
+                url: commit.html_url,
+                branch: defaultBranch // 添加默认分支信息
             }));
             // 不要覆盖全局的 commits.value，让调用方处理合并
             // commits.value = fetchedCommits
@@ -266,7 +300,8 @@ export function useGitHub() {
         testGitHubConnection,
         fetchCommits,
         getCommitsBetweenTags,
-        getRepositoryTags
+        getRepositoryTags,
+        getDefaultBranch
     };
 }
 //# sourceMappingURL=useGitHub.js.map

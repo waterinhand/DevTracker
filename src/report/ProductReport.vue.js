@@ -85,13 +85,18 @@ const jiraFilterFieldName = computed(() => {
     if (jiraFilterField.value === '__custom__') {
         return locale.value === 'zh' ? '自定义字段' : 'Custom Field';
     }
-    const field = availableJiraFields.value.find(f => f.id === jiraFilterField.value);
-    if (!field && allJiraFields.value.length > 0) {
-        // 如果在常用字段中找不到，从所有字段中查找
+    // 优先从所有字段中查找（更完整）
+    if (allJiraFields.value.length > 0) {
         const allField = allJiraFields.value.find(f => f.id === jiraFilterField.value);
-        return allField ? allField.name : (locale.value === 'zh' ? '字段' : 'Field');
+        if (allField)
+            return allField.name;
     }
-    return field ? field.name : (locale.value === 'zh' ? '字段' : 'Field');
+    // 其次从常用字段中查找
+    const field = availableJiraFields.value.find(f => f.id === jiraFilterField.value);
+    if (field)
+        return field.name;
+    // 如果都找不到，返回通用名称
+    return locale.value === 'zh' ? '字段值' : 'Field Value';
 });
 // 用于下拉框显示的字段列表（包含当前选中的自定义字段）
 const displayJiraFields = computed(() => {
@@ -1249,9 +1254,9 @@ else {
     __VLS_asFunctionalElement(__VLS_elements.label, __VLS_elements.label)({
         ...{ class: "block text-sm font-medium text-gray-700 mb-2" },
     });
-    (__VLS_ctx.jiraFilterFieldName);
+    (__VLS_ctx.locale === 'zh' ? '筛选字段' : 'Filter Field');
     // @ts-ignore
-    [jiraFilterFieldName,];
+    [locale,];
     __VLS_asFunctionalElement(__VLS_elements.select, __VLS_elements.select)({
         ...{ onChange: (__VLS_ctx.onFilterFieldChange) },
         value: (__VLS_ctx.jiraFilterField),
@@ -1385,7 +1390,7 @@ else {
         autocomplete: "off",
     });
     // @ts-ignore
-    [jiraFilterFieldName, jiraFilterFieldName, locale, handleVersionInput, handleVersionFocus, handleVersionBlur, handleVersionDblClick, fixVersion,];
+    [locale, handleVersionInput, handleVersionFocus, handleVersionBlur, handleVersionDblClick, fixVersion, jiraFilterFieldName, jiraFilterFieldName,];
     if (__VLS_ctx.showVersionSuggestions && __VLS_ctx.filteredVersions.length > 0) {
         // @ts-ignore
         [showVersionSuggestions, filteredVersions,];
@@ -1731,6 +1736,9 @@ else if (__VLS_ctx.filterMode === 'version' && !__VLS_ctx.fixVersion.trim()) {
     __VLS_asFunctionalElement(__VLS_elements.p, __VLS_elements.p)({
         ...{ class: "text-sm text-gray-500" },
     });
+    (__VLS_ctx.locale === 'zh' ? `请输入 ${__VLS_ctx.jiraFilterFieldName}` : `Please enter ${__VLS_ctx.jiraFilterFieldName}`);
+    // @ts-ignore
+    [locale, jiraFilterFieldName, jiraFilterFieldName,];
 }
 if (__VLS_ctx.hasSearchConditionsChanged) {
     // @ts-ignore

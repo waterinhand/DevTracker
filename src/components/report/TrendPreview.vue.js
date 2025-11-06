@@ -1,7 +1,20 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 const { t } = useI18n();
-const props = defineProps();
+const props = withDefaults(defineProps(), {
+    isRefreshing: false
+});
+const emit = defineEmits();
+/* refresh handler */
+function handleRefresh() {
+    console.log('[TrendPreview] 刷新按钮被点击');
+    // 触发 emit 事件让父组件处理刷新
+    emit('refresh');
+    // 如果有 onRefresh prop，也调用它（向后兼容）
+    if (props.onRefresh) {
+        props.onRefresh();
+    }
+}
 const date = computed(() => {
     if (!props.timeRange)
         return '';
@@ -227,6 +240,9 @@ const getHeatmapColor = (count) => {
     return '#196127';
 };
 debugger; /* PartiallyEnd: #3632/scriptSetup.vue */
+const __VLS_withDefaultsArg = (function (t) { return t; })({
+    isRefreshing: false
+});
 const __VLS_ctx = {};
 let __VLS_elements;
 let __VLS_components;
@@ -237,7 +253,10 @@ __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
     ...{ class: "font-sans text-gray-900 bg-white rounded-xl border border-blue-100" },
 });
 __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
-    ...{ class: "px-8 py-5 border-b border-blue-100 flex items-center" },
+    ...{ class: "px-8 py-5 border-b border-blue-100 flex items-center justify-between" },
+});
+__VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
+    ...{ class: "flex items-center" },
 });
 __VLS_asFunctionalElement(__VLS_elements.h3, __VLS_elements.h3)({
     ...{ class: "text-xl font-bold text-gray-900 flex items-center gap-1 tracking-tight" },
@@ -254,6 +273,38 @@ if (__VLS_ctx.date) {
     (__VLS_ctx.date);
     // @ts-ignore
     [date,];
+}
+__VLS_asFunctionalElement(__VLS_elements.button, __VLS_elements.button)({
+    ...{ onClick: (__VLS_ctx.handleRefresh) },
+    ...{ class: "text-sm text-blue-600 hover:text-blue-800 flex items-center gap-1" },
+    type: "button",
+});
+// @ts-ignore
+[handleRefresh,];
+if (__VLS_ctx.isRefreshing) {
+    // @ts-ignore
+    [isRefreshing,];
+    __VLS_asFunctionalElement(__VLS_elements.svg, __VLS_elements.svg)({
+        ...{ class: "animate-spin h-4 w-4" },
+        fill: "none",
+        viewBox: "0 0 24 24",
+    });
+    __VLS_asFunctionalElement(__VLS_elements.circle)({
+        ...{ class: "opacity-25" },
+        cx: "12",
+        cy: "12",
+        r: "10",
+        stroke: "currentColor",
+        'stroke-width': "4",
+    });
+    __VLS_asFunctionalElement(__VLS_elements.path)({
+        ...{ class: "opacity-75" },
+        fill: "currentColor",
+        d: "M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z",
+    });
+}
+else {
+    __VLS_asFunctionalElement(__VLS_elements.span, __VLS_elements.span)({});
 }
 __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
     ...{ class: "px-8 py-6 space-y-8" },
@@ -709,6 +760,9 @@ __VLS_asFunctionalElement(__VLS_elements.span, __VLS_elements.span)({});
 /** @type {__VLS_StyleScopedClasses['border-blue-100']} */ ;
 /** @type {__VLS_StyleScopedClasses['flex']} */ ;
 /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+/** @type {__VLS_StyleScopedClasses['justify-between']} */ ;
+/** @type {__VLS_StyleScopedClasses['flex']} */ ;
+/** @type {__VLS_StyleScopedClasses['items-center']} */ ;
 /** @type {__VLS_StyleScopedClasses['text-xl']} */ ;
 /** @type {__VLS_StyleScopedClasses['font-bold']} */ ;
 /** @type {__VLS_StyleScopedClasses['text-gray-900']} */ ;
@@ -718,6 +772,17 @@ __VLS_asFunctionalElement(__VLS_elements.span, __VLS_elements.span)({});
 /** @type {__VLS_StyleScopedClasses['tracking-tight']} */ ;
 /** @type {__VLS_StyleScopedClasses['text-gray-500']} */ ;
 /** @type {__VLS_StyleScopedClasses['ml-4']} */ ;
+/** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
+/** @type {__VLS_StyleScopedClasses['text-blue-600']} */ ;
+/** @type {__VLS_StyleScopedClasses['hover:text-blue-800']} */ ;
+/** @type {__VLS_StyleScopedClasses['flex']} */ ;
+/** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+/** @type {__VLS_StyleScopedClasses['gap-1']} */ ;
+/** @type {__VLS_StyleScopedClasses['animate-spin']} */ ;
+/** @type {__VLS_StyleScopedClasses['h-4']} */ ;
+/** @type {__VLS_StyleScopedClasses['w-4']} */ ;
+/** @type {__VLS_StyleScopedClasses['opacity-25']} */ ;
+/** @type {__VLS_StyleScopedClasses['opacity-75']} */ ;
 /** @type {__VLS_StyleScopedClasses['px-8']} */ ;
 /** @type {__VLS_StyleScopedClasses['py-6']} */ ;
 /** @type {__VLS_StyleScopedClasses['space-y-8']} */ ;
@@ -1051,6 +1116,7 @@ var __VLS_dollars;
 const __VLS_self = (await import('vue')).defineComponent({
     setup: () => ({
         t: t,
+        handleRefresh: handleRefresh,
         date: date,
         totalCommits: totalCommits,
         totalIssues: totalIssues,
@@ -1067,10 +1133,14 @@ const __VLS_self = (await import('vue')).defineComponent({
         timeHeatmap: timeHeatmap,
         getHeatmapColor: getHeatmapColor,
     }),
+    __typeEmits: {},
     __typeProps: {},
+    props: {},
 });
 export default (await import('vue')).defineComponent({
+    __typeEmits: {},
     __typeProps: {},
+    props: {},
 });
 ; /* PartiallyEnd: #4569/main.vue */
 //# sourceMappingURL=TrendPreview.vue.js.map
