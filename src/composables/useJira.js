@@ -831,10 +831,9 @@ function createJira() {
             return await getRecentFixVersions();
         }
         // 对于某些字段，直接返回空（让用户手动输入）
-        // 日期字段和一些特殊字段让用户手动输入
-        const noAutoCompleteFields = ['project', 'assignee', 'reporter', 'duedate', 'resolutiondate', 'created', 'updated', 'sprint'];
-        // 自定义字段也不提供自动补全（通常是 customfield_xxxxx）
-        if (noAutoCompleteFields.includes(fieldId) || fieldId.startsWith('customfield_')) {
+        // 日期字段让用户手动输入
+        const noAutoCompleteFields = ['project', 'assignee', 'reporter', 'duedate', 'resolutiondate', 'created', 'updated'];
+        if (noAutoCompleteFields.includes(fieldId)) {
             return [];
         }
         const auth = btoa(`${config.email}:${config.apiToken}`);
@@ -879,15 +878,29 @@ function createJira() {
                         else if (item && item.id && item.name) {
                             valueSet.set(item.id, item.name);
                         }
+                        else if (item && item.value) {
+                            // 某些自定义字段使用 value 属性
+                            valueSet.set(item.value, item.value);
+                        }
                     }
                 }
                 else if (typeof fieldValue === 'string') {
                     // 处理字符串类型
                     valueSet.set(fieldValue, fieldValue);
                 }
+                else if (typeof fieldValue === 'number') {
+                    // 处理数字类型
+                    const strValue = String(fieldValue);
+                    valueSet.set(strValue, strValue);
+                }
                 else if (fieldValue && fieldValue.id && fieldValue.name) {
                     // 处理对象类型（如 priority, status）
                     valueSet.set(fieldValue.id, fieldValue.name);
+                }
+                else if (fieldValue && fieldValue.value) {
+                    // 处理某些自定义字段的值对象
+                    const value = String(fieldValue.value);
+                    valueSet.set(value, value);
                 }
                 else if (fieldValue && fieldValue.displayName) {
                     // 处理用户字段（如 assignee, reporter）

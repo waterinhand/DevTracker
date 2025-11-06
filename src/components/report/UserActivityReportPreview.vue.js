@@ -39,6 +39,7 @@ const statusGroups = [
 // 所有用户（通过 email 归一化去重）
 const allUsers = computed(() => {
     const merged = new Map();
+    const nameSet = new Set(); // 用于检测重复的显示名称
     props.commits?.forEach(c => {
         if (c.author?.email) {
             const raw = c.author.email.trim();
@@ -46,19 +47,44 @@ const allUsers = computed(() => {
             const name = (c.author.name || raw).trim();
             if (!merged.has(norm)) {
                 merged.set(norm, { email: raw, name });
+                nameSet.add(name.toLowerCase());
             }
             else {
                 // 如果新名字更长、更完整（包含空格或混合大小写），则更新
                 const existing = merged.get(norm);
+                const oldNameLower = existing.name.toLowerCase();
+                const newNameLower = name.toLowerCase();
                 if (name.length > existing.name.length ||
                     (name.includes(' ') && !existing.name.includes(' ')) ||
                     (name !== name.toLowerCase() && existing.name === existing.name.toLowerCase())) {
+                    nameSet.delete(oldNameLower);
                     existing.name = name;
+                    nameSet.add(newNameLower);
                 }
             }
         }
     });
-    return Array.from(merged.values());
+    // 二次去重：如果有相同的显示名称但不同的 email，添加后缀区分
+    const result = Array.from(merged.values());
+    const nameCount = new Map();
+    result.forEach(user => {
+        const lower = user.name.toLowerCase();
+        nameCount.set(lower, (nameCount.get(lower) || 0) + 1);
+    });
+    // 如果有重复的名称，添加 email 前缀区分
+    const seenNames = new Map();
+    return result.map(user => {
+        const lower = user.name.toLowerCase();
+        if (nameCount.get(lower) > 1) {
+            const count = (seenNames.get(lower) || 0) + 1;
+            seenNames.set(lower, count);
+            return {
+                ...user,
+                name: `${user.name} (${user.email.split('@')[0]})`
+            };
+        }
+        return user;
+    });
 });
 // tabs
 const tabs = computed(() => {

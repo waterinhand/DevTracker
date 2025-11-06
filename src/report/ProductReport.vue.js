@@ -69,6 +69,8 @@ const customStartDate = ref('');
 const customEndDate = ref('');
 const fixVersion = ref('');
 const jiraFilterField = ref(''); // Jira 筛选字段，初始为空，将在加载字段后设置
+const isCustomFieldMode = ref(false); // 是否处于自定义字段模式
+const customFieldSearch = ref(''); // 自定义字段搜索关键词
 const availableJiraFields = ref([
     // 默认字段
     { id: 'fixVersions', name: 'Fix Version' },
@@ -77,10 +79,42 @@ const availableJiraFields = ref([
     { id: 'status', name: 'Status' },
     { id: 'components', name: 'Components' }
 ]);
+const allJiraFields = ref([]); // 存储所有字段（包括自定义字段）
 const isLoadingFields = ref(false);
 const jiraFilterFieldName = computed(() => {
+    if (jiraFilterField.value === '__custom__') {
+        return locale.value === 'zh' ? '自定义字段' : 'Custom Field';
+    }
     const field = availableJiraFields.value.find(f => f.id === jiraFilterField.value);
-    return field ? field.name : 'Fix Version';
+    if (!field && allJiraFields.value.length > 0) {
+        // 如果在常用字段中找不到，从所有字段中查找
+        const allField = allJiraFields.value.find(f => f.id === jiraFilterField.value);
+        return allField ? allField.name : (locale.value === 'zh' ? '字段' : 'Field');
+    }
+    return field ? field.name : (locale.value === 'zh' ? '字段' : 'Field');
+});
+// 用于下拉框显示的字段列表（包含当前选中的自定义字段）
+const displayJiraFields = computed(() => {
+    // 如果当前选中的字段不在常用字段列表中，需要添加进去
+    if (jiraFilterField.value &&
+        jiraFilterField.value !== '__custom__' &&
+        !availableJiraFields.value.some(f => f.id === jiraFilterField.value)) {
+        const currentField = allJiraFields.value.find(f => f.id === jiraFilterField.value);
+        if (currentField) {
+            return [...availableJiraFields.value, currentField];
+        }
+    }
+    return availableJiraFields.value;
+});
+// 过滤后的自定义字段列表
+const filteredCustomFields = computed(() => {
+    if (!customFieldSearch.value.trim()) {
+        return allJiraFields.value.filter(f => f.id.startsWith('customfield_') ||
+            !availableJiraFields.value.some(af => af.id === f.id));
+    }
+    const searchTerm = customFieldSearch.value.toLowerCase();
+    return allJiraFields.value.filter(f => (f.id.startsWith('customfield_') || !availableJiraFields.value.some(af => af.id === f.id)) &&
+        (f.name.toLowerCase().includes(searchTerm) || f.id.toLowerCase().includes(searchTerm)));
 });
 // 预览显示状态
 const showTrendPreview = ref(false);
@@ -95,6 +129,7 @@ const expandedSections = ref({
 const availableVersions = ref([]);
 const isLoadingVersions = ref(false);
 const showVersionSuggestions = ref(false);
+let inputDebounceTimer = null; // 防抖计时器
 // 仓库管理错误提示
 const repoErrorMessage = ref('');
 const showRepoError = ref(false);
@@ -168,38 +203,51 @@ async function loadJiraFilterFields() {
                 { ids: [], names: ['Target Release Date', 'Target Release date'] },
                 { ids: ['duedate'], names: ['Due Date', 'Due date'] }
             ];
-            // 按照指定顺序查找并添加字段
+            // 按照指定顺序查找并添加优先字段
             const orderedFields = [];
+            const seenIds = new Set();
             const seenNames = new Set();
             for (const config of preferredFieldsConfig) {
                 // 先尝试通过 ID 匹配
                 for (const id of config.ids) {
                     const field = allFields.find(f => f.id === id);
-                    if (field && !seenNames.has(field.name.toLowerCase())) {
+                    if (field && !seenIds.has(field.id) && !seenNames.has(field.name.toLowerCase())) {
                         orderedFields.push(field);
+                        seenIds.add(field.id);
                         seenNames.add(field.name.toLowerCase());
                         break;
                     }
                 }
                 // 如果 ID 没匹配到，尝试通过名称匹配
-                if (orderedFields.length === seenNames.size - 1 || seenNames.size === 0 || orderedFields.length < seenNames.size) {
+                if (config.ids.length === 0 || !config.ids.some(id => seenIds.has(id))) {
                     for (const name of config.names) {
-                        const field = allFields.find(f => f.name === name && !seenNames.has(f.name.toLowerCase()));
+                        const field = allFields.find(f => f.name === name && !seenIds.has(f.id) && !seenNames.has(f.name.toLowerCase()));
                         if (field) {
                             orderedFields.push(field);
+                            seenIds.add(field.id);
                             seenNames.add(field.name.toLowerCase());
                             break;
                         }
                     }
                 }
             }
-            // 如果至少有一个字段匹配，使用排序后的；否则使用全部字段
-            availableJiraFields.value = orderedFields.length > 0 ? orderedFields : allFields;
+            // 添加剩余的所有字段（包括自定义字段）
+            allFields.forEach(field => {
+                if (!seenIds.has(field.id) && !seenNames.has(field.name.toLowerCase())) {
+                    orderedFields.push(field);
+                    seenIds.add(field.id);
+                    seenNames.add(field.name.toLowerCase());
+                }
+            });
+            // 使用排序后的完整字段列表（优先字段在前，其他字段在后）
+            availableJiraFields.value = orderedFields.slice(0, preferredFieldsConfig.length); // 只显示优先字段
+            allJiraFields.value = orderedFields; // 保存所有字段供自定义字段搜索使用
             // 检查当前选中的字段是否在可用字段列表中
-            const currentFieldExists = jiraFilterField.value && availableJiraFields.value.some(f => f.id === jiraFilterField.value);
+            const currentFieldExists = jiraFilterField.value &&
+                (jiraFilterField.value === '__custom__' || orderedFields.some(f => f.id === jiraFilterField.value));
             // 如果当前字段为空或不存在，选中第一个字段
-            if (!currentFieldExists && availableJiraFields.value.length > 0) {
-                jiraFilterField.value = availableJiraFields.value[0].id;
+            if (!currentFieldExists && orderedFields.length > 0) {
+                jiraFilterField.value = orderedFields[0].id;
                 // 保存到 storage
                 await chrome.storage.local.set({
                     jiraFilterField: jiraFilterField.value
@@ -219,11 +267,45 @@ async function loadJiraFilterFields() {
 }
 // 字段改变时的处理
 async function onFilterFieldChange() {
+    // 如果选择了自定义字段选项
+    if (jiraFilterField.value === '__custom__') {
+        isCustomFieldMode.value = true;
+        customFieldSearch.value = '';
+        fixVersion.value = '';
+        availableVersions.value = [];
+        return;
+    }
+    // 退出自定义字段模式
+    isCustomFieldMode.value = false;
     // 清空当前输入的值
     fixVersion.value = '';
     availableVersions.value = [];
     // 重新加载该字段的可能值
     await loadFieldValues();
+}
+// 选择自定义字段
+async function selectCustomField(fieldId) {
+    jiraFilterField.value = fieldId;
+    isCustomFieldMode.value = false;
+    customFieldSearch.value = '';
+    // 清空当前输入的值
+    fixVersion.value = '';
+    availableVersions.value = [];
+    // 保存到 storage
+    await chrome.storage.local.set({
+        jiraFilterField: fieldId
+    });
+    // 加载该字段的值
+    await loadFieldValues();
+}
+// 取消自定义字段选择
+function cancelCustomFieldMode() {
+    isCustomFieldMode.value = false;
+    customFieldSearch.value = '';
+    // 恢复到第一个常用字段
+    if (availableJiraFields.value.length > 0) {
+        jiraFilterField.value = availableJiraFields.value[0].id;
+    }
 }
 // 加载当前选中字段的可能值
 async function loadFieldValues() {
@@ -250,18 +332,59 @@ async function loadAvailableVersions() {
 }
 // 处理版本输入
 function handleVersionInput() {
-    showVersionSuggestions.value = true;
-    // 用户开始输入时，如果还没有加载字段值列表，则加载
-    if (availableVersions.value.length === 0 && !isLoadingVersions.value) {
-        loadFieldValues();
+    // 清除之前的防抖计时器
+    if (inputDebounceTimer) {
+        clearTimeout(inputDebounceTimer);
+    }
+    const inputLength = fixVersion.value.trim().length;
+    // 如果输入长度 >= 2，立即显示建议
+    if (inputLength >= 2) {
+        showVersionSuggestions.value = true;
+        // 如果还没有加载字段值列表，则加载
+        if (availableVersions.value.length === 0 && !isLoadingVersions.value) {
+            loadFieldValues();
+        }
+    }
+    else if (inputLength === 1) {
+        // 如果只有 1 个字符，设置防抖：500ms 后显示建议
+        inputDebounceTimer = setTimeout(() => {
+            if (fixVersion.value.trim().length >= 1) {
+                showVersionSuggestions.value = true;
+                // 如果还没有加载字段值列表，则加载
+                if (availableVersions.value.length === 0 && !isLoadingVersions.value) {
+                    loadFieldValues();
+                }
+            }
+        }, 500);
+    }
+    else {
+        // 输入为空，隐藏建议
+        showVersionSuggestions.value = false;
     }
 }
 // 处理版本输入框聚焦
 function handleVersionFocus() {
-    showVersionSuggestions.value = true;
-    // 聚焦时，如果还没有加载字段值列表，则加载
-    if (availableVersions.value.length === 0 && !isLoadingVersions.value) {
-        loadFieldValues();
+    // 聚焦时，如果输入长度 >= 2 立即显示建议
+    if (fixVersion.value.trim().length >= 2) {
+        showVersionSuggestions.value = true;
+        // 如果还没有加载字段值列表，则加载
+        if (availableVersions.value.length === 0 && !isLoadingVersions.value) {
+            loadFieldValues();
+        }
+    }
+    else if (fixVersion.value.trim().length === 1) {
+        // 如果只有 1 个字符，设置防抖
+        if (inputDebounceTimer) {
+            clearTimeout(inputDebounceTimer);
+        }
+        inputDebounceTimer = setTimeout(() => {
+            if (fixVersion.value.trim().length >= 1) {
+                showVersionSuggestions.value = true;
+                if (availableVersions.value.length === 0 && !isLoadingVersions.value) {
+                    loadFieldValues();
+                }
+            }
+        }, 500);
     }
 }
 // 处理版本输入框失焦
@@ -270,6 +393,15 @@ function handleVersionBlur() {
     setTimeout(() => {
         showVersionSuggestions.value = false;
     }, 200);
+}
+// 处理版本输入框双击
+async function handleVersionDblClick() {
+    // 加载字段值（如果还没加载）
+    if (availableVersions.value.length === 0 && !isLoadingVersions.value) {
+        await loadFieldValues();
+    }
+    // 显示所有可能的值
+    showVersionSuggestions.value = true;
 }
 // 选择版本
 function selectVersion(versionName) {
@@ -1117,45 +1249,126 @@ else {
     __VLS_asFunctionalElement(__VLS_elements.label, __VLS_elements.label)({
         ...{ class: "block text-sm font-medium text-gray-700 mb-2" },
     });
-    (__VLS_ctx.t('selectField') || '选择字段');
+    (__VLS_ctx.jiraFilterFieldName);
     // @ts-ignore
-    [t,];
+    [jiraFilterFieldName,];
     __VLS_asFunctionalElement(__VLS_elements.select, __VLS_elements.select)({
         ...{ onChange: (__VLS_ctx.onFilterFieldChange) },
         value: (__VLS_ctx.jiraFilterField),
         ...{ class: "w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500" },
+        disabled: (__VLS_ctx.isCustomFieldMode),
     });
     // @ts-ignore
-    [onFilterFieldChange, jiraFilterField,];
-    for (const [field] of __VLS_getVForSourceType((__VLS_ctx.availableJiraFields))) {
+    [onFilterFieldChange, jiraFilterField, isCustomFieldMode,];
+    for (const [field] of __VLS_getVForSourceType((__VLS_ctx.displayJiraFields))) {
         // @ts-ignore
-        [availableJiraFields,];
+        [displayJiraFields,];
         __VLS_asFunctionalElement(__VLS_elements.option, __VLS_elements.option)({
             key: (field.id),
             value: (field.id),
         });
         (field.name);
     }
-    __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({});
-    __VLS_asFunctionalElement(__VLS_elements.label, __VLS_elements.label)({
-        ...{ class: "block text-sm font-medium text-gray-700 mb-2" },
+    __VLS_asFunctionalElement(__VLS_elements.option, __VLS_elements.option)({
+        value: "__custom__",
     });
-    (__VLS_ctx.jiraFilterFieldName);
+    (__VLS_ctx.locale === 'zh' ? '自定义字段...' : 'Custom Field...');
     // @ts-ignore
-    [jiraFilterFieldName,];
-    if (__VLS_ctx.jiraFilterField === 'duedate' || __VLS_ctx.jiraFilterField === 'resolutiondate' || __VLS_ctx.jiraFilterField.startsWith('customfield_')) {
+    [locale,];
+    if (__VLS_ctx.isCustomFieldMode) {
         // @ts-ignore
-        [jiraFilterField, jiraFilterField, jiraFilterField,];
-        __VLS_asFunctionalElement(__VLS_elements.p, __VLS_elements.p)({
-            ...{ class: "text-xs text-gray-500 mb-2" },
+        [isCustomFieldMode,];
+        __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
+            ...{ class: "mt-4 p-4 bg-blue-50 border border-blue-200 rounded-md" },
         });
+        __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
+            ...{ class: "flex justify-between items-center mb-3" },
+        });
+        __VLS_asFunctionalElement(__VLS_elements.h4, __VLS_elements.h4)({
+            ...{ class: "text-sm font-semibold text-gray-700" },
+        });
+        (__VLS_ctx.locale === 'zh' ? '搜索自定义字段' : 'Search Custom Fields');
+        // @ts-ignore
+        [locale,];
+        __VLS_asFunctionalElement(__VLS_elements.button, __VLS_elements.button)({
+            ...{ onClick: (__VLS_ctx.cancelCustomFieldMode) },
+            ...{ class: "text-gray-500 hover:text-gray-700 text-sm" },
+        });
+        // @ts-ignore
+        [cancelCustomFieldMode,];
+        (__VLS_ctx.locale === 'zh' ? '取消' : 'Cancel');
+        // @ts-ignore
+        [locale,];
+        __VLS_asFunctionalElement(__VLS_elements.input)({
+            value: (__VLS_ctx.customFieldSearch),
+            type: "text",
+            placeholder: (__VLS_ctx.locale === 'zh' ? '输入字段名称或ID搜索...' : 'Search by field name or ID...'),
+            ...{ class: "w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 mb-3" },
+            autofocus: true,
+        });
+        // @ts-ignore
+        [locale, customFieldSearch,];
+        if (__VLS_ctx.filteredCustomFields.length > 0) {
+            // @ts-ignore
+            [filteredCustomFields,];
+            __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
+                ...{ class: "max-h-60 overflow-y-auto border border-gray-200 rounded bg-white" },
+            });
+            for (const [field] of __VLS_getVForSourceType((__VLS_ctx.filteredCustomFields))) {
+                // @ts-ignore
+                [filteredCustomFields,];
+                __VLS_asFunctionalElement(__VLS_elements.button, __VLS_elements.button)({
+                    ...{ onClick: (...[$event]) => {
+                            if (!!(__VLS_ctx.filterMode === 'time'))
+                                return;
+                            if (!(__VLS_ctx.isCustomFieldMode))
+                                return;
+                            if (!(__VLS_ctx.filteredCustomFields.length > 0))
+                                return;
+                            __VLS_ctx.selectCustomField(field.id);
+                            // @ts-ignore
+                            [selectCustomField,];
+                        } },
+                    key: (field.id),
+                    ...{ class: "w-full text-left px-3 py-2 hover:bg-blue-100 border-b border-gray-100 last:border-b-0 transition-colors" },
+                });
+                __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
+                    ...{ class: "font-medium text-gray-800" },
+                });
+                (field.name);
+                __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
+                    ...{ class: "text-xs text-gray-500" },
+                });
+                (field.id);
+            }
+        }
+        else {
+            __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
+                ...{ class: "text-center py-4 text-gray-500 text-sm" },
+            });
+            (__VLS_ctx.locale === 'zh' ? '未找到匹配的字段' : 'No matching fields found');
+            // @ts-ignore
+            [locale,];
+        }
     }
-    else if (__VLS_ctx.jiraFilterField === 'sprint') {
+    __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({});
+    if (__VLS_ctx.jiraFilterField === 'duedate' || __VLS_ctx.jiraFilterField === 'resolutiondate') {
         // @ts-ignore
-        [jiraFilterField,];
+        [jiraFilterField, jiraFilterField,];
         __VLS_asFunctionalElement(__VLS_elements.p, __VLS_elements.p)({
             ...{ class: "text-xs text-gray-500 mb-2" },
         });
+        (__VLS_ctx.locale === 'zh' ? '请输入日期格式，例如：2024-01-15' : 'Enter date format, e.g., 2024-01-15');
+        // @ts-ignore
+        [locale,];
+    }
+    else {
+        __VLS_asFunctionalElement(__VLS_elements.p, __VLS_elements.p)({
+            ...{ class: "text-xs text-gray-500 mb-2" },
+        });
+        (__VLS_ctx.locale === 'zh' ? '双击查看所有选项，输入 1-2 个字符后自动补全' : 'Double-click to see all, or type 1-2 characters for autocomplete');
+        // @ts-ignore
+        [locale,];
     }
     __VLS_asFunctionalElement(__VLS_elements.div, __VLS_elements.div)({
         ...{ class: "relative" },
@@ -1164,14 +1377,15 @@ else {
         ...{ onInput: (__VLS_ctx.handleVersionInput) },
         ...{ onFocus: (__VLS_ctx.handleVersionFocus) },
         ...{ onBlur: (__VLS_ctx.handleVersionBlur) },
+        ...{ onDblclick: (__VLS_ctx.handleVersionDblClick) },
         type: "text",
         value: (__VLS_ctx.fixVersion),
-        placeholder: (`${__VLS_ctx.t('enterValue') || '输入'} ${__VLS_ctx.jiraFilterFieldName}`),
+        placeholder: (__VLS_ctx.locale === 'zh' ? `请输入 ${__VLS_ctx.jiraFilterFieldName}` : `Enter ${__VLS_ctx.jiraFilterFieldName}`),
         ...{ class: "w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500" },
         autocomplete: "off",
     });
     // @ts-ignore
-    [t, jiraFilterFieldName, handleVersionInput, handleVersionFocus, handleVersionBlur, fixVersion,];
+    [jiraFilterFieldName, jiraFilterFieldName, locale, handleVersionInput, handleVersionFocus, handleVersionBlur, handleVersionDblClick, fixVersion,];
     if (__VLS_ctx.showVersionSuggestions && __VLS_ctx.filteredVersions.length > 0) {
         // @ts-ignore
         [showVersionSuggestions, filteredVersions,];
@@ -2143,11 +2357,55 @@ if (__VLS_ctx.commits.length > 0 && __VLS_ctx.jiraIssues.length > 0 && __VLS_ctx
 /** @type {__VLS_StyleScopedClasses['focus:ring-2']} */ ;
 /** @type {__VLS_StyleScopedClasses['focus:ring-blue-500']} */ ;
 /** @type {__VLS_StyleScopedClasses['focus:border-blue-500']} */ ;
-/** @type {__VLS_StyleScopedClasses['block']} */ ;
+/** @type {__VLS_StyleScopedClasses['mt-4']} */ ;
+/** @type {__VLS_StyleScopedClasses['p-4']} */ ;
+/** @type {__VLS_StyleScopedClasses['bg-blue-50']} */ ;
+/** @type {__VLS_StyleScopedClasses['border']} */ ;
+/** @type {__VLS_StyleScopedClasses['border-blue-200']} */ ;
+/** @type {__VLS_StyleScopedClasses['rounded-md']} */ ;
+/** @type {__VLS_StyleScopedClasses['flex']} */ ;
+/** @type {__VLS_StyleScopedClasses['justify-between']} */ ;
+/** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+/** @type {__VLS_StyleScopedClasses['mb-3']} */ ;
 /** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
-/** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+/** @type {__VLS_StyleScopedClasses['font-semibold']} */ ;
 /** @type {__VLS_StyleScopedClasses['text-gray-700']} */ ;
-/** @type {__VLS_StyleScopedClasses['mb-2']} */ ;
+/** @type {__VLS_StyleScopedClasses['text-gray-500']} */ ;
+/** @type {__VLS_StyleScopedClasses['hover:text-gray-700']} */ ;
+/** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
+/** @type {__VLS_StyleScopedClasses['w-full']} */ ;
+/** @type {__VLS_StyleScopedClasses['px-3']} */ ;
+/** @type {__VLS_StyleScopedClasses['py-2']} */ ;
+/** @type {__VLS_StyleScopedClasses['border']} */ ;
+/** @type {__VLS_StyleScopedClasses['border-gray-300']} */ ;
+/** @type {__VLS_StyleScopedClasses['rounded-md']} */ ;
+/** @type {__VLS_StyleScopedClasses['focus:ring-2']} */ ;
+/** @type {__VLS_StyleScopedClasses['focus:ring-blue-500']} */ ;
+/** @type {__VLS_StyleScopedClasses['focus:border-blue-500']} */ ;
+/** @type {__VLS_StyleScopedClasses['mb-3']} */ ;
+/** @type {__VLS_StyleScopedClasses['max-h-60']} */ ;
+/** @type {__VLS_StyleScopedClasses['overflow-y-auto']} */ ;
+/** @type {__VLS_StyleScopedClasses['border']} */ ;
+/** @type {__VLS_StyleScopedClasses['border-gray-200']} */ ;
+/** @type {__VLS_StyleScopedClasses['rounded']} */ ;
+/** @type {__VLS_StyleScopedClasses['bg-white']} */ ;
+/** @type {__VLS_StyleScopedClasses['w-full']} */ ;
+/** @type {__VLS_StyleScopedClasses['text-left']} */ ;
+/** @type {__VLS_StyleScopedClasses['px-3']} */ ;
+/** @type {__VLS_StyleScopedClasses['py-2']} */ ;
+/** @type {__VLS_StyleScopedClasses['hover:bg-blue-100']} */ ;
+/** @type {__VLS_StyleScopedClasses['border-b']} */ ;
+/** @type {__VLS_StyleScopedClasses['border-gray-100']} */ ;
+/** @type {__VLS_StyleScopedClasses['last:border-b-0']} */ ;
+/** @type {__VLS_StyleScopedClasses['transition-colors']} */ ;
+/** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+/** @type {__VLS_StyleScopedClasses['text-gray-800']} */ ;
+/** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+/** @type {__VLS_StyleScopedClasses['text-gray-500']} */ ;
+/** @type {__VLS_StyleScopedClasses['text-center']} */ ;
+/** @type {__VLS_StyleScopedClasses['py-4']} */ ;
+/** @type {__VLS_StyleScopedClasses['text-gray-500']} */ ;
+/** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
 /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
 /** @type {__VLS_StyleScopedClasses['text-gray-500']} */ ;
 /** @type {__VLS_StyleScopedClasses['mb-2']} */ ;
@@ -2578,6 +2836,7 @@ const __VLS_self = (await import('vue')).defineComponent({
         ProductTrendPreview: ProductTrendPreview,
         ProductReleasePreview: ProductReleasePreview,
         t: t,
+        locale: locale,
         isGenerating: isGenerating,
         isGeneratingProgress: isGeneratingProgress,
         isGeneratingTrend: isGeneratingTrend,
@@ -2589,8 +2848,11 @@ const __VLS_self = (await import('vue')).defineComponent({
         customEndDate: customEndDate,
         fixVersion: fixVersion,
         jiraFilterField: jiraFilterField,
-        availableJiraFields: availableJiraFields,
+        isCustomFieldMode: isCustomFieldMode,
+        customFieldSearch: customFieldSearch,
         jiraFilterFieldName: jiraFilterFieldName,
+        displayJiraFields: displayJiraFields,
+        filteredCustomFields: filteredCustomFields,
         showTrendPreview: showTrendPreview,
         showProgressPreview: showProgressPreview,
         expandedSections: expandedSections,
@@ -2607,9 +2869,12 @@ const __VLS_self = (await import('vue')).defineComponent({
         currentTimeRange: currentTimeRange,
         canGenerate: canGenerate,
         onFilterFieldChange: onFilterFieldChange,
+        selectCustomField: selectCustomField,
+        cancelCustomFieldMode: cancelCustomFieldMode,
         handleVersionInput: handleVersionInput,
         handleVersionFocus: handleVersionFocus,
         handleVersionBlur: handleVersionBlur,
+        handleVersionDblClick: handleVersionDblClick,
         selectVersion: selectVersion,
         toggleSection: toggleSection,
         getMatchedCommitsCount: getMatchedCommitsCount,

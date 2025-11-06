@@ -79,8 +79,8 @@
           </div>
         </div>
 
-        <!-- 我的周报 -->
-        <div v-else-if="selectedTab === myNormEmail">
+        <!-- 个人视图 -->
+        <div v-else>
 
           <div class="flex items-start justify-between mb-6">
             <div class="text-lg font-bold text-gray-900 tracking-tight">{{ currentUserLabel }} {{ formattedTimeRange }}</div>
@@ -118,48 +118,6 @@
             </div>
 
             <div v-if="!userDone.length && !userDoing.length">
-              <p class="text-sm text-gray-400">{{$t('noJiraTasksThisWeek')}}</p>
-            </div>
-          </div>
-        </div>
-
-        <!-- 其他用户 -->
-        <div v-else>
-
-          <div class="flex items-start justify-between mb-6">
-            <div class="text-lg font-bold text-gray-900 tracking-tight">{{ findUserName(selectedTab) }} — {{ formattedTimeRange }}</div>
-          </div>
-
-          <div class="space-y-8">
-            <div v-if="otherDone.length">
-              <div class="text-base font-semibold mb-3 text-gray-900">{{$t('completedItems')}}</div>
-              <ul>
-                <li v-for="issue in otherDone" :key="issue.key" class="py-4 border-b border-gray-100 last:border-b-0">
-                  <div class="text-base font-medium text-gray-900 flex items-center gap-2">
-                    <a :href="jiraUrl(issue.key)" target="_blank" class="text-blue-600 underline font-mono">{{ issue.key }}</a>
-                    <span class="ml-2">{{ issueTitle(issue) }}</span>
-                  </div>
-                    <div class="text-sm text-gray-500 mt-2">{{$t('assigneeLabel')}} {{ issueAssignee(issue) }} · {{$t('statusLabel')}} {{ issueStatus(issue) }}</div>
-                    <div class="text-xs text-blue-500 mt-1" v-if="showMergedToMaster(issue)">{{$t('mergedToMaster')}}</div>
-                    <div class="text-xs text-gray-400 mt-1" v-else>{{$t('notMergedToMaster')}}</div>
-                </li>
-              </ul>
-            </div>
-
-            <div v-if="otherDoing.length">
-              <div class="text-base font-semibold mb-3 text-gray-900">{{$t('inProgressTasks')}}</div>
-              <ul>
-                <li v-for="issue in otherDoing" :key="issue.key" class="py-4 border-b border-gray-100 last:border-b-0">
-                  <div class="text-base font-medium text-gray-900 flex items-center gap-2">
-                    <a :href="jiraUrl(issue.key)" target="_blank" class="text-blue-600 underline font-mono">{{ issue.key }}</a>
-                    <span class="ml-2">{{ issueTitle(issue) }}</span>
-                  </div>
-                  <div class="text-sm text-gray-500 mt-2">{{$t('statusLabel')}} {{ issueStatus(issue) }}</div>
-                </li>
-              </ul>
-            </div>
-
-            <div v-if="!otherDone.length && !otherDoing.length">
               <p class="text-sm text-gray-400">{{$t('noJiraTasksThisWeek')}}</p>
             </div>
           </div>
@@ -228,7 +186,16 @@ onMounted(async () => {
       })
       if (response.ok) {
         const user = await response.json()
-        currentUserEmail.value = user.email || user.login || ''
+        console.log('[TechnicalReportPreview] GitHub user API 响应:', user)
+        
+        // 优先使用 email，如果没有 email 则不设置 currentUserEmail
+        // 这样就不会出现 "My Report" tab
+        if (user.email && user.email.includes('@')) {
+          currentUserEmail.value = user.email
+        } else {
+          console.warn('[TechnicalReportPreview] GitHub 用户没有公开 email，不显示 "My Report" tab')
+          currentUserEmail.value = ''
+        }
       }
     } catch (err) {
       console.error('获取当前用户邮箱出错:', err)
@@ -271,29 +238,50 @@ function isDoneStatus(status: string) {
 
 /* users derived from commits */
 const allUsers = computed(() => {
-  const merged = new Map<string, { email: string; name: string }>()
+  const merged = new Map<string, { email: string; name: string; commitCount: number }>()
+  const nameSet = new Set<string>() // 用于检测重复的显示名称
+  
   props.commits?.forEach(c => {
     if (c.author?.email) {
       const raw = c.author.email.trim()
       const norm = normalizeEmail(raw)
       const name = (c.author.name || raw).trim()
       
+      console.log(`[TechnicalReportPreview] 处理 commit author - raw email: "${raw}", normalized: "${norm}", name: "${name}"`)
+      
       if (!merged.has(norm)) {
-        merged.set(norm, { email: raw, name })
+        merged.set(norm, { email: raw, name, commitCount: 1 })
+        nameSet.add(name.toLowerCase())
       } else {
-        // 优先选择更长、更完整的名字
+        // 优先选择更长、更完整的名字，并累计 commit 数
         const existing = merged.get(norm)!
+        existing.commitCount++
+        
+        const oldNameLower = existing.name.toLowerCase()
+        const newNameLower = name.toLowerCase()
+        
         if (name.length > existing.name.length || 
             (name.includes(' ') && !existing.name.includes(' ')) ||
             (name !== name.toLowerCase() && existing.name === existing.name.toLowerCase())) {
+          nameSet.delete(oldNameLower)
           existing.name = name
+          nameSet.add(newNameLower)
+        }
+        // 更新 email 为更完整的版本（优先有 @ 符号的）
+        if (raw.includes('@') && !existing.email.includes('@')) {
+          existing.email = raw
         }
       }
     }
   })
+  
   if (currentUserEmail.value) {
     const myNorm = normalizeEmail(currentUserEmail.value)
-    if (!merged.has(myNorm)) {
+    console.log(`[TechnicalReportPreview] 添加当前用户 - raw: "${currentUserEmail.value}", normalized: "${myNorm}"`)
+    
+    // 只有当 normalized email 包含 @ 符号时才添加（说明是有效的 email）
+    // 并且只在不存在时添加（不覆盖已有的 commit 数据）
+    if (myNorm.includes('@') && !merged.has(myNorm)) {
       // try to find name from commits
       let myName = currentUserEmail.value
       for (const c of props.commits || []) {
@@ -302,31 +290,68 @@ const allUsers = computed(() => {
           break
         }
       }
-      merged.set(myNorm, { email: myNorm, name: myName })
+      merged.set(myNorm, { email: myNorm, name: myName, commitCount: 0 })
+      nameSet.add(myName.toLowerCase())
     }
   }
-  return Array.from(merged.values())
+  
+  // 二次去重：如果有相同的显示名称但不同的 email，保留 commit 数更多的
+  const result = Array.from(merged.values())
+  console.log('[TechnicalReportPreview] 初始用户列表 (带 commit 数):', result)
+  
+  const nameCount = new Map<string, number>()
+  result.forEach(user => {
+    const lower = user.name.toLowerCase()
+    nameCount.set(lower, (nameCount.get(lower) || 0) + 1)
+  })
+  
+  console.log('[TechnicalReportPreview] 名称计数:', Array.from(nameCount.entries()))
+  
+  // 如果有重复的名称，添加 email 前缀区分
+  const seenNames = new Map<string, number>()
+  const finalResult = result.map(user => {
+    const lower = user.name.toLowerCase()
+    if (nameCount.get(lower)! > 1) {
+      const count = (seenNames.get(lower) || 0) + 1
+      seenNames.set(lower, count)
+      console.log(`[TechnicalReportPreview] 检测到重复名称: ${user.name} (commits: ${user.commitCount}), 添加后缀`)
+      return {
+        email: user.email,
+        name: `${user.name} (${user.email.split('@')[0]})`
+      }
+    }
+    return {
+      email: user.email,
+      name: user.name
+    }
+  })
+  
+  console.log('[TechnicalReportPreview] 最终用户列表:', finalResult)
+  return finalResult
 })
 
 /* tabs */
 const tabs = computed(() => {
-  if (!currentUserEmail.value) return [{ key: 'all', label: t('allUsers') }]
-  const myNorm = normalizeEmail(currentUserEmail.value)
-  const me = allUsers.value.find(u => normalizeEmail(u.email) === myNorm)
-  return [
+  console.log('[TechnicalReportPreview] 生成 tabs, currentUserEmail:', currentUserEmail.value)
+  console.log('[TechnicalReportPreview] allUsers:', allUsers.value)
+  
+  // 始终显示 All Users + 所有用户的个人 tab（不区分当前用户）
+  const generatedTabs = [
     { key: 'all', label: t('allUsers') },
-    { key: myNorm, label: me ? me.name : t('myReport') },
-    ...allUsers.value.filter(u => normalizeEmail(u.email) !== myNorm).map(u => ({ key: normalizeEmail(u.email), label: u.name }))
+    ...allUsers.value.map(u => ({ key: normalizeEmail(u.email), label: u.name }))
   ]
+  
+  console.log('[TechnicalReportPreview] 最终 tabs:', generatedTabs)
+  return generatedTabs
 })
 
 const selectedTab = ref('all')
 
 /* current user label for header */
 const currentUserLabel = computed(() => {
-  const norm = normalizeEmail(currentUserEmail.value)
-  const me = allUsers.value.find(u => normalizeEmail(u.email) === norm)
-  return me?.name || '我'
+  // 直接根据 selectedTab 查找用户名
+  if (selectedTab.value === 'all') return t('allUsers')
+  return findUserName(selectedTab.value)
 })
 
 /* time range formatting (short) */
@@ -370,30 +395,12 @@ function getUserRelatedIssues(normUserEmail: string) {
 }
 
 /* computed lists for current selections */
-const myNormEmail = computed(() => normalizeEmail(currentUserEmail.value))
-
 const userDone = computed(() => {
   if (selectedTab.value === 'all') return []
-  if (selectedTab.value === myNormEmail.value) {
-    return getUserRelatedIssues(myNormEmail.value).done
-  }
   return getUserRelatedIssues(selectedTab.value).done
 })
 const userDoing = computed(() => {
   if (selectedTab.value === 'all') return []
-  if (selectedTab.value === myNormEmail.value) {
-    return getUserRelatedIssues(myNormEmail.value).doing
-  }
-  return getUserRelatedIssues(selectedTab.value).doing
-})
-
-/* For other user labels (when selectedTab is someone else) - expose arrays named otherDone/otherDoing for template readability */
-const otherDone = computed(() => {
-  if (selectedTab.value === 'all' || selectedTab.value === myNormEmail.value) return []
-  return getUserRelatedIssues(selectedTab.value).done
-})
-const otherDoing = computed(() => {
-  if (selectedTab.value === 'all' || selectedTab.value === myNormEmail.value) return []
   return getUserRelatedIssues(selectedTab.value).doing
 })
 
@@ -436,7 +443,7 @@ function buildPlainTextForCurrentView() {
       txt += '\n'
     }
   } else {
-    const userLabel = selectedTab.value === myNormEmail.value ? currentUserLabel.value : findUserName(selectedTab.value)
+    const userLabel = findUserName(selectedTab.value)
     txt += userLabel + ' ' + formattedTimeRange.value + '\n\n'
     const { done, doing } = getUserRelatedIssues(selectedTab.value)
     if (done.length) {
